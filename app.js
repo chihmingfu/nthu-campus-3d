@@ -19,7 +19,7 @@ const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
 /* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
    逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
-const VER = 'v47.1';
+const VER = 'v48';
 const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
   { dpr: 1.75, aa: false, sh: 1024, near: 14, min: 6, max: 30, far: 110, tiny: 480, load: 200, keep: 330, n: 10, gap: 700, wall: 512, tex: 512 },
@@ -428,11 +428,13 @@ function showBase(b, on) { for (const p of b.parts || []) { const ix = p.mesh.ge
 const stairs = [], onStairs = (x, z, list = stairs, more = 0) => list.some(([a, b, c, d, w]) => { const l = Math.hypot(c - a, d - b), u = (c - a) / l, v = (d - b) / l, f = (x - a) * u + (z - b) * v, s = (z - b) * u - (x - a) * v; return f > -more && f < l + more && Math.abs(s) < w + more; });
 // 先登記每一棟（名稱、範圍、說明），模型檔等走近，或等主畫面都好了再下載
 const pending = [], NEAR = T ? T.load : 450; let loadingDetail = null, idleLoad = false;
+function addName(n) { if ([...$('names').options].some(o => o.value === n)) return; const o = document.createElement('option'); o.value = n; $('names').append(o); }
 function register(d) {
   const old = (d.replaces || []).map(k => buildings.find(b => b.ex.label === k || b.id === k)).filter(Boolean), v = d.bbox;
   const b = old[0] || { id: d.label, ex: { label: d.label, height: d.height, floors: d.floors, landmark: true, guessed: d.guessed, photos: d.photos }, named: true, geos: [], box: new THREE.Box3(V(v[0], v[1], v[2]), V(v[3], v[4], v[5])) };
+  if (old.length && !b.named) { b.named = true; b.ex.label = d.label; addName(d.label); }   // 原本沒有名稱的方塊換成有名稱的模型
   if (old.length) Object.assign(b.ex, { height: d.height ?? b.ex.height, landmark: true, guessed: d.guessed, photos: d.photos });
-  else if (!d.ground) { buildings.push(b); const o = document.createElement('option'); o.value = d.label; $('names').append(o); }
+  else if (!d.ground) { buildings.push(b); addName(d.label); }
   for (const [x, z, r] of d.clear || []) for (let i = 0; i < trees.n; i++) if (Math.hypot(trees.P[i * 3] - x, trees.P[i * 3 + 2] - z) < r) trees.M.fill(0, i * 16, i * 16 + 15);
   if (d.view) b.view = d.view; // 很長的東西（圍牆）指定找建築時看哪裡
   pending.push({ d, b, old, box: new THREE.Box3(V(v[0], v[1], v[2]), V(v[3], v[4], v[5])), tries: 0 }); lod.key = '';
@@ -467,7 +469,8 @@ async function loadDetail({ d, b, old, box, built }) { // built：手機釋放�
   }
   if (d.stairs && !built) stairs.push(...d.stairs);
   if (d.solid && !built) { const key = gridKey(d, text), q = window.BAKE ? null : (await bakedGrids())[d.file]; if (q?.[0] === key) solids.push(unpackGrid(q[1], box)); else { if (!window.BAKE) console.warn('走路格子要重算：' + d.file); const g = await solidGrid(all, box, d.base, d.block, window.BAKE ? 1e9 : 300); solids.push(g); window.BAKE?.push([d.file, key, g]); } }
-  group.visible = false; scene.add(group); details.push({ d, b, group, old, box, far: (d.far || 700) * (touch ? .45 : 1), always: !old.length }); lod.key = ''; swapDetails(); shadowDirty = true;
+  const small = d.small ? group.children.filter(m => new RegExp(d.small[0]).test(m.material.name)) : null;   // small：[材質名稱, 距離]，腳踏車這類小東西只有近處才畫，遠處看不出來
+  group.visible = false; scene.add(group); details.push({ d, b, group, old, box, small, far: (d.far || 700) * (touch ? .45 : 1), always: !old.length }); lod.key = ''; swapDetails(); shadowDirty = true;
 }
 // 手機：離開夠遠的照片版整棟釋放，省記憶體；走回來會再載入。擋路和地板的資料很小，留著
 const KEEP = T ? T.keep : 1e9;
@@ -482,6 +485,7 @@ function release() {
   }
 }
 function swapDetails() {
+  for (const q of details) if (q.small) { const on = q.box.distanceToPoint(camera.position) < q.d.small[1] * (touch ? .4 : 1) * (q.small[0]?.visible ? 1.1 : 1); if (on !== q.small[0]?.visible) { for (const m of q.small) m.visible = on; shadowDirty = true; } }
   for (const q of details) { const d = q.box.distanceToPoint(camera.position), on = d < q.far * (q.group.visible ? 1.1 : 1) || q.always && d < 3000 || q.d.always; if (on === q.group.visible) continue; q.group.visible = on; q.old.forEach(b => showBase(b, !on)); shadowDirty = true; }
 }
 
@@ -705,7 +709,7 @@ try {
   controls.target.copy(GROUPS[0][1][0][1]); camera.position.copy(GROUPS[0][1][0][2]); controls.update(); const back = touch && st.cam && Date.now() - st.camAt < 12e4 ? st.cam : null; st.cam = null;
   if (back) { $('hour').value = back.hour; if (back.walk) { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(...back.q)); setWalk(true, [back.p[0], back.p[2], back.p[0] + f.x * 10, back.p[2] + f.z * 10]); } else { camera.position.set(...back.p); controls.target.set(...back.t); controls.update(); } }
   setHour(+$('hour').value);
-  for (const b of buildings.filter(b => b.named).sort((a, c) => a.ex.label.localeCompare(c.ex.label, 'zh-Hant'))) { const o = document.createElement('option'); o.value = b.ex.label; $('names').append(o); }
+  for (const b of buildings.filter(b => b.named).sort((a, c) => a.ex.label.localeCompare(c.ex.label, 'zh-Hant'))) addName(b.ex.label);
   if (GREET) await download('greet.webp').then(greetImage).then(t => { const box = () => { const a = $('panel').querySelector('summary').getBoundingClientRect(), b = $('perf').querySelector('summary').getBoundingClientRect(), w = innerWidth, narrow = w < 760; return narrow ? { left: 10, right: w - 10, top: a.bottom + 28 } : { left: Math.max(a.right, 306) + 24, right: (b.top < 200 && b.left > w / 2 ? b.left : w) - 24, top: 14 }; };
     const g = GROUPS[0][1][0]; greet = makeGreet(scene, { t: g[1], p: g[2] }, t, $('greet'), box); greet.place(camera.fov, innerWidth, innerHeight); }).catch(e => console.warn('新年字樣沒有載入', e));   // 新年
   diag.doing = '第一個畫面'; frame(performance.now());

@@ -3928,5 +3928,92 @@
 "wh_paving"
 ],
 "filled": true
+},
+{
+"file": "lm_bikeshed_1.json",
+"label": "腳踏車車棚",
+"replaces": [
+"w1073126720"
+],
+"height": 6.3,
+"walk": true,
+"photos": "照片 街景截圖 3 張",
+"guessed": "高度、深度、柱距和車輛數量是看照片估計",
+"bbox": [
+487.1,
+66.1,
+278.4,
+616.3,
+72.4,
+294.4
+],
+"solid": true,
+"steps": [
+"sh_walk_old_concrete"
+],
+"filled": true,
+"always": true,
+"small": [
+"^sh_(tyre|bike|metal)",
+300
+]
+},
+{
+"file": "lm_bikeshed_2.json",
+"label": "腳踏車車棚",
+"replaces": [
+"w1072287864"
+],
+"height": 5.7,
+"walk": true,
+"photos": "照片 街景截圖 3 張",
+"guessed": "高度、深度、柱距和車輛數量是看照片估計",
+"bbox": [
+409.0,
+64.3,
+261.5,
+465.3,
+70.0,
+278.9
+],
+"solid": true,
+"steps": [
+"sh_walk_old_concrete"
+],
+"filled": true,
+"always": true,
+"small": [
+"^sh_(tyre|bike|metal)",
+300
+]
+},
+{
+"file": "lm_bikeshed_3.json",
+"label": "腳踏車車棚",
+"replaces": [
+"w1072287863"
+],
+"height": 4.8,
+"walk": true,
+"photos": "照片 街景截圖 3 張",
+"guessed": "高度、深度、柱距和車輛數量是看照片估計",
+"bbox": [
+384.1,
+65.2,
+258.0,
+402.3,
+70.0,
+270.0
+],
+"solid": true,
+"steps": [
+"sh_walk_old_concrete"
+],
+"filled": true,
+"always": true,
+"small": [
+"^sh_(tyre|bike|metal)",
+300
+]
 }
 ]
