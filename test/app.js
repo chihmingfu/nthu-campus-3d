@@ -541,7 +541,7 @@ const GROUPS = [ // 跳轉按鈕，依類別分組：[名稱, 看的點, 鏡頭�
 for (const [i, [g, list]] of GROUPS.entries()) { // 平常只展開第一組，免得面板太長
   const d = document.createElement('details'), h = document.createElement('summary'), r = document.createElement('div'); d.className = 'grp'; d.open = i < 1; d.name = 'places'; h.textContent = g; r.className = 'row'; d.append(h, r); $('places').append(d);
   for (const [n, t, p] of list) { const b = document.createElement('button'); b.textContent = n; b.onclick = () => { select(null); goTo(t.clone(), p.clone()); }; r.append(b); }
-  if (g === '景點') { const b = document.createElement('button'); b.textContent = '走克恭橋'; b.onclick = () => { select(null); setWalk(true, BRIDGE); }; r.append(b); }
+  if (g === '景點') { const b = document.createElement('button'); b.textContent = '走克恭橋'; b.disabled = true; b.onclick = () => { select(null); setWalk(true, BRIDGE); }; r.append(b); }
 }
 const BRIDGE = [475.9, 106.6, 505.6, 86.4]; // 橋頭位置和面向的寄梅亭
 const key = {}, eye = { yaw: 0, pitch: 0, y: 0 }, stick = { x: 0, y: 0 };

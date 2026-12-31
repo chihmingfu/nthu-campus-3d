@@ -13,7 +13,7 @@ body{margin:0;overflow:hidden;color-scheme:light;background:#cfe0ee;color:var(--
 .box{position:fixed;background:var(--paper);border-radius:10px;box-shadow:0 2px 14px #2a103020}
 button,select,input{font:inherit;color:inherit}
 button{min-height:40px;padding:0 13px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer}
-button:hover{border-color:var(--plum)}button[aria-pressed=true]{background:var(--plum);border-color:var(--plum);color:#fff}
+button:hover{border-color:var(--plum)}button:disabled,button:disabled:hover{background:#ececef;border-color:#dcdce0;color:#9a9aa2;cursor:not-allowed}button[aria-pressed=true]{background:var(--plum);border-color:var(--plum);color:#fff}
 :focus-visible{outline:3px solid #c679ca;outline-offset:1px}
 #panel{left:14px;top:14px;width:292px;max-height:calc(100% - 64px);overflow:auto;padding:14px 16px}
 h1{font-size:21px;line-height:1.2;margin:0;color:var(--plum);font-weight:700}
