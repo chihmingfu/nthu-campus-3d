@@ -78,15 +78,16 @@ const BASIC = {
   '捷英文物館': ['concrete'],
   '宏亮美術館': ['concrete'],};
 // 貼圖等 startWallDetail() 才下載，不擋第一個畫面。每種質地兩張圖都到了才顯示，在那之前維持原樣。
-const sets = {}, loader = new THREE.TextureLoader(), touch = typeof matchMedia === 'function' && matchMedia('(pointer:coarse)').matches;
-// 手機用一半大小的牆面貼圖，14 張從約 78 MB 降到約 20 MB
-function half(im) { if (!touch) return im; const c = document.createElement('canvas'); c.width = im.width / 2; c.height = im.height / 2; c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); return c; }
-export const wallDetailBytes = () => Object.values(sets).reduce((n, q) => n + [q.c, q.n].reduce((a, t) => a + (t.image?.width ? t.image.width * t.image.height * 5.33 : 0), 0), 0);
+const V = globalThis.document?.documentElement.dataset.v || '', sets = {}, loader = new THREE.TextureLoader(), touch = typeof matchMedia === 'function' && matchMedia('(pointer:coarse)').matches;
+// 手機用小一點的牆面貼圖（大小由 app.js 的省記憶體等級決定），上傳後就放掉畫布
+let size = 1024; export const setWallSize = n => { size = n; };
+function half(t) { if (!touch || size >= t.image.width) return t.image; const c = document.createElement('canvas'); c.width = c.height = size; c.getContext('2d').drawImage(t.image, 0, 0, size, size); return c; }
+export const wallDetailBytes = () => Object.values(sets).reduce((n, q) => n + [q.c, q.n].reduce((a, t) => a + ((t.userData.wh || t.image)?.width || 0) ** 2 * 5.33, 0), 0);
 let want = true, started = false;
 const refresh = () => { for (const q of Object.values(sets)) q.on.value = want && q.left === 0 ? 1 : 0; };
 function fetchMaps(q) {
   if (q.asked || !started || !want) return; q.asked = true;   // 關著的時候不下載
-  for (const s of ['c', 'n']) loader.load(`${q.base}wall_${q.kind}_${s}.webp`, t => { q[s].image = half(t.image); q[s].needsUpdate = true; q.left--; refresh(); }, undefined, () => console.warn('牆面質地沒有載入', q.kind, s));
+  for (const s of ['c', 'n']) loader.load(`${q.base}wall_${q.kind}_${s}.webp${V ? '?v=' + V : ''}`, t => { q[s].image = half(t); if (q[s].image.getContext) { const w = size, u = q[s]; u.onUpdate = () => { u.userData.wh = { width: w, height: w }; u.image.width = u.image.height = 1; u.onUpdate = null; }; } q[s].needsUpdate = true; q.left--; refresh(); }, undefined, () => console.warn('牆面質地沒有載入', q.kind, s));
 }
 export const setWallDetail = v => { want = !!v; Object.values(sets).forEach(fetchMaps); refresh(); };
 export const wallDetailOn = () => want;

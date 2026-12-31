@@ -1,9 +1,9 @@
-import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes } from './wall_detail.js';
+import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes, setWallSize } from './wall_detail.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // 模型都在 campus.json（每行一個 base64 的 glb），由 pack_detail.py 產生。樹和路燈的位置在 instances.json。
 const MODEL = 'campus.json';
@@ -16,18 +16,30 @@ const $ = id => document.getElementById(id);
 const t0 = performance.now();
 const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
-/* 手機狀態：顯示晶片重設（WebGL context 遺失）的次數、最後的錯誤。記在瀏覽器裡，頁面被系統關掉後重開也看得到上次停在哪 */
-const VER = 'v38-p1', diag = { lost: 0, err: '', prev: null, stall: 0 }, store = { get() { try { return JSON.parse(localStorage.getItem('campusDiag')); } catch { return null; } }, set(v) { try { localStorage.setItem('campusDiag', JSON.stringify(v)); } catch { /* 不能存就算了 */ } } };
-diag.prev = touch ? store.get() : null;
-const lite = !!(diag.prev && !diag.prev.end && Date.now() - diag.prev.at < 6e5);   // 十分鐘內上次沒有正常結束：手機改用更省記憶體的設定
+/* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
+   逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
+const VER = 'v38-p2';
+const TIERS = [   // 0 是舊的手機設定，只給比較用
+  { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
+  { dpr: 1.75, aa: false, sh: 1024, near: 14, min: 6, max: 30, far: 110, tiny: 480, load: 200, keep: 330, n: 10, gap: 700, wall: 512, tex: 512 },
+  { dpr: 1.35, aa: false, sh: 1024, near: 5, min: 2, max: 10, far: 70, tiny: 320, load: 140, keep: 240, n: 5, gap: 1000, wall: 256, tex: 256 },
+  { dpr: 1, aa: false, sh: 0, near: 0, min: 0, max: 0, far: 30, tiny: 180, load: 0, keep: 0, n: 0, gap: 1500, wall: 0, tex: 128 }];
+const store = { get() { for (const f of [() => localStorage.getItem('campusPhone'), () => window.name]) try { const v = JSON.parse(f()); if (v?.ver) return v; } catch { /* 換下一個地方找 */ } return null; },
+  set(v) { const t = JSON.stringify(v); try { localStorage.setItem('campusPhone', t); } catch { /* 不能存 */ } try { window.name = t; } catch { /* 不能存 */ } } };
+const st = (() => { if (!touch) return {}; const q = store.get(), v = q?.ver === VER ? q : { ver: VER, auto: 1, pick: null, log: [] };
+  if (v.live && !v.end && Date.now() - v.at < 6e5) { v.log.push({ ...v.live, why: '整頁被關掉' }); v.auto = Math.min(3, Math.max(v.auto, (v.live.tier ?? 0) + 1)); }
+  v.log = [...v.log.slice(0, 1), ...v.log.slice(1).slice(-3)]; v.live = null; return v; })();
+const asked = touch ? new URLSearchParams(location.search).get('save') : null, pinned = touch && (/^[0-3]$/.test(asked || '') ? +asked : st.pick), tier = touch ? pinned ?? st.auto : -1, T = TIERS[tier] || null;
+const diag = { lost: 0, err: '', doing: '下載主檔' };
 const note = e => { diag.err = String(e?.message || e).slice(0, 90); };
 addEventListener('error', e => note(e.message)); addEventListener('unhandledrejection', e => note(e.reason));
 
 const fail = e => { console.error(e); $('load').hidden = false; $('msg').textContent = '無法顯示：' + (e?.message || e); };
+if (T?.wall) setWallSize(T.wall);
 let renderer;
-try { renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }); }
+try { renderer = new THREE.WebGLRenderer({ antialias: T ? T.aa : true, powerPreference: touch ? 'default' : 'high-performance' }); }
 catch (e) { fail('這個瀏覽器沒有開啟 3D 顯示（WebGL）'); throw e; }
-renderer.setPixelRatio(Math.min(devicePixelRatio, touch && lite ? 1.25 : 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, T ? T.dpr : 2));
 renderer.toneMapping = THREE.AgXToneMapping;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -41,8 +53,8 @@ Object.assign(controls, { enableDamping: true, dampingFactor: .08, maxPolarAngle
 
 /* ---------- 太陽、天空、陰影 ---------- */
 const sun = new THREE.DirectionalLight(0xffffff, 3);
-sun.castShadow = true;
-sun.shadow.mapSize.setScalar(touch ? (lite ? 1024 : 2048) : renderer.capabilities.maxTextureSize >= 16384 ? 8192 : 4096);
+sun.castShadow = !T || T.sh > 0;
+sun.shadow.mapSize.setScalar(T ? T.sh || 16 : renderer.capabilities.maxTextureSize >= 16384 ? 8192 : 4096);
 sun.shadow.bias = -.0004;
 scene.add(sun, sun.target);
 const HAZE = new THREE.Color(.6, .68, .76);
@@ -99,7 +111,7 @@ const picks = [], buildings = [], waterMats = [];
 let grid, mask, groundMat, farLand;
 async function groundImage(url) { // 地面圖：先用壓縮版快速顯示，再換成無損原圖
   const bmp = await createImageBitmap(await download(url), { colorSpaceConversion: 'none' }), t = new THREE.Texture(bmp);
-  Object.assign(t, { flipY: false, colorSpace: THREE.SRGBColorSpace, anisotropy: touch ? 4 : 8, needsUpdate: true }); return t;
+  Object.assign(t, { flipY: false, colorSpace: THREE.SRGBColorSpace, anisotropy: touch ? 4 : 8, needsUpdate: true }); if (tier > 0) freeAfterUpload(t); return t;
 }
 /* ---------- 材質雜訊：屋頂、柏油、草皮、樹葉的深淺，參數來自 Blender 版 ---------- */
 const NOISE = `varying vec3 vW;
@@ -130,14 +142,26 @@ function noisy(mat, a, b, scale, leaf) {
 }
 const CAMPUS = { x0: 0, z0: 0, nx: 0, nz: 0, step: 5 };
 
+const Q = document.documentElement.dataset.v || '';   // GitHub 版：檔名後面加版本號，手機才不會拿到舊檔
 async function download(url) {
-  const res = await fetch(url); if (!res.ok) throw new Error(`下載失敗（${res.status}）`);
+  const res = await fetch(url + (Q ? '?v=' + Q : '')); if (!res.ok) throw new Error(`下載失敗（${res.status}）`);
   const rd = res.body.getReader(), parts = [];
   for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); bytes += value.length; $('msg').textContent = `下載模型 ${(bytes / 1e6).toFixed(1)} MB`; }
   return new Blob(parts);
 }
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-async function parse64(b64) { const bin = atob(b64), out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return loader.parseAsync(out.buffer, ''); }
+async function parse64(b64) { const bin = atob(b64), out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); const g = await loader.parseAsync(out.buffer, ''); if (T) await slim(g); return g; }
+// 手機：貼圖縮到等級允許的大小，上傳到顯示晶片以後就放掉解碼的圖片
+const wh = t => t.userData.wh || t.image || {};
+function freeAfterUpload(t) { t.onUpdate = () => { const i = t.image; t.userData.wh ||= { width: i.width, height: i.height }; i.close?.(); t.onUpdate = null; }; return t; }
+async function slim(g) {
+  const by = new Map(); g.scene.traverse(m => { for (const M of [m.material].flat()) for (const k in M || {}) if (M[k]?.isTexture) { const q = M[k]; if (!by.has(q.source)) by.set(q.source, new Set()); by.get(q.source).add(q); } });
+  for (const [src, set] of by) {
+    const i = src.data; if (!(i instanceof ImageBitmap)) continue; const k = T.tex / Math.max(i.width, i.height);
+    if (k < 1) { try { src.data = await createImageBitmap(i, { resizeWidth: Math.max(1, Math.round(i.width * k)), resizeHeight: Math.max(1, Math.round(i.height * k)), resizeQuality: 'high', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); i.close(); } catch (e) { note(e); } }
+    if (set.size === 1 && tier > 0) freeAfterUpload([...set][0]);
+  }
+}
 // 壓縮過的座標還原成一般浮點數，並套用物件自己的位置
 function worldGeometry(m, keepUV) {
   const g = new THREE.BufferGeometry(), src = m.geometry;
@@ -272,9 +296,9 @@ function at(x, z) {
 }
 
 /* ---------- 樹和路燈：全部用真實位置，近處細緻、遠處簡化 ---------- */
-const LEVELS = { auto: { near: touch ? 120 : 1000, far: touch ? 260 : 800 }, high: { near: 2000, far: 1e9 }, full: { near: 1e9, far: 1e9 } };
+const LEVELS = { auto: { near: T ? T.near : 1000, far: T ? T.far : 800 }, high: { near: 2000, far: 1e9 }, full: { near: 1e9, far: 1e9 } };
 // 自動模式守住速度：電腦低於 40 張/秒就減少細緻樹，高於 60 才增加；手機門檻是 45 和 55
-const AUTO = touch ? { lo: 45, hi: 55, min: 60, max: 200 } : { lo: 40, hi: 60, min: 150, max: 2000 };
+const AUTO = T ? { lo: 45, hi: 55, min: T.min, max: T.max } : { lo: 40, hi: 60, min: 150, max: 2000 };
 function adapt(fps) {
   if (level !== 'auto' || !treesOn || document.hidden) return; const q = LEVELS.auto, old = q.near;
   if (fps < AUTO.lo) q.near = Math.max(AUTO.min, Math.round(q.near * .75)); else if (fps >= AUTO.hi && ++adapt.calm > 3) { q.near = Math.min(AUTO.max, q.near + 100); adapt.calm = 0; }
@@ -287,6 +311,12 @@ function treeGeo(gltf) { // 樹幹和樹葉併成一個網格，一種樹只畫�
   gltf.scene.traverse(m => { if (!m.isMesh) return; const g = worldGeometry(m), n = g.attributes.position.count; g.setAttribute('aLeaf', new THREE.BufferAttribute(new Float32Array(n).fill(m.material.name.startsWith('leaf') ? 1 : 0), 1)); list.push(g); if (m.material.name.startsWith('leaf')) list.leaf = m.material; });
   const g = mergeGeometries(list); g.userData.leaf = list.leaf; return g;
 }
+// 手機遠處的樹：樹冠 20 面、樹幹省略，大小照遠處版的樹冠
+function miniTree(far) {
+  const p = far.attributes.position, L = far.attributes.aLeaf, b = new THREE.Box3(), v = new THREE.Vector3(); for (let i = 0; i < p.count; i++) if (L.getX(i) > .5) b.expandByPoint(v.fromBufferAttribute(p, i));
+  const c = b.getCenter(new THREE.Vector3()), z = b.getSize(new THREE.Vector3()), g = mergeVertices(new THREE.IcosahedronGeometry(1, 0).deleteAttribute('uv').deleteAttribute('normal')); g.computeVertexNormals(); g.scale(z.x * .5, z.y * .52, z.z * .5).translate(c.x, c.y, c.z);
+  g.setAttribute('aLeaf', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(1), 1)); return g;
+}
 function batch(geo, mat, max) {
   const g = new THREE.BufferGeometry(); for (const k in geo.attributes) g.setAttribute(k, geo.attributes[k]); g.setIndex(geo.index);
   g.setAttribute('aTint', new THREE.InstancedBufferAttribute(new Float32Array(max), 1).setUsage(THREE.DynamicDrawUsage));
@@ -295,13 +325,13 @@ function batch(geo, mat, max) {
 function buildTrees(inst, parts) {
   const n = inst.trees.length, M = new Float32Array(n * 16), P = new Float32Array(n * 3), tint = new Float32Array(n), kind = new Uint8Array(n), o = new THREE.Object3D(), per = [0, 0, 0, 0, 0], camp = [0, 0, 0, 0, 0];
   inst.trees.forEach(([x, y, z, r, s, k, t], i) => { o.position.set(x, y, z); o.rotation.y = r; o.scale.setScalar(s); o.updateMatrix(); o.matrix.toArray(M, i * 16); P.set([x, y + 5, z], i * 3); tint[i] = t; kind[i] = k; per[k % 5]++; if (k < 5) camp[k]++; });
-  trees = { n, M, P, tint, kind, near: [], mid: [], far: [], shMid: [], shFar: [], cand: new Uint32Array(n), dist: new Float32Array(n) };
+  trees = { n, M, P, tint, kind, near: [], mid: [], far: [], tiny: [], shMid: [], shFar: [], cand: new Uint32Array(n), dist: new Float32Array(n) };
   for (let k = 0; k < 5; k++) {
     const G = [`tree_${k}`, `tree_${k + 5}`, `far_${k + 5}`].map(q => treeGeo(parts[q])), b = blenderOnly(G[1].userData.leaf);
     const mat = noisy(new THREE.MeshStandardMaterial({ roughness: .85, side: THREE.DoubleSide }), b.noise_color_a, b.noise_color_b, b.noise_scale_per_m, true);
-    trees.near.push(batch(G[0], mat, camp[k])); trees.mid.push(batch(G[1], mat, per[k])); trees.far.push(batch(G[2], mat, per[k]));
+    trees.near.push(batch(G[0], mat, camp[k])); trees.mid.push(batch(G[1], mat, per[k])); trees.far.push(batch(G[2], mat, per[k])); const mini = tier > 0 ? miniTree(G[2]) : null; if (mini) trees.tiny.push(batch(mini, mat, per[k]));
     const sm = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
-    for (const [a, g] of [[trees.shMid, G[1]], [trees.shFar, G[2]]]) { const m = batch(g, sm, per[k]); m.castShadow = true; m.receiveShadow = false; m.visible = false; a.push(m); }
+    for (const [a, g] of [[trees.shMid, mini ? G[2] : G[1]], [trees.shFar, mini || G[2]]]) { const m = batch(g, sm, per[k]); m.castShadow = true; m.receiveShadow = false; m.visible = false; a.push(m); }
   }
   o.scale.setScalar(1); parts.lamp.scene.updateMatrixWorld(true);
   parts.lamp.scene.traverse(m => { if (!m.isMesh) return; const im = new THREE.InstancedMesh(worldGeometry(m), m.material, inst.lamps.length); inst.lamps.forEach(([x, y, z, r, s], i) => { o.position.set(x, y, z); o.rotation.y = r; o.scale.setScalar(s); o.updateMatrix(); im.setMatrixAt(i, o.matrix); }); im.castShadow = im.receiveShadow = true; im.computeBoundingSphere(); scene.add(im); });
@@ -313,7 +343,7 @@ function updateTrees(force) {
   if (!trees) return; camera.getWorldDirection(lod.fwd); const key = level + treesOn + camera.aspect + camera.fov;
   if (!force && key === lod.key && camera.position.distanceTo(lod.p) < (walking ? 3 : 6) && lod.fwd.dot(lod.d) > .9985) return;
   lod.key = key; lod.p.copy(camera.position); lod.d.copy(lod.fwd);
-  const all = [...trees.near, ...trees.mid, ...trees.far]; for (const m of all) m.count = 0;
+  const all = [...trees.near, ...trees.mid, ...trees.far, ...trees.tiny], tinyD = T ? T.tiny : 1e9; for (const m of all) m.count = 0;
   if (treesOn) {
     const { near, far } = LEVELS[level], c = lod.cam, pl = lod.f.planes, { P, kind, cand, dist } = trees, X = camera.position.x, Y = camera.position.y, Z = camera.position.z; let nc = 0;
     c.fov = Math.min(150, camera.fov + 10); c.aspect = camera.aspect; c.near = .1; c.far = 30000; c.updateProjectionMatrix(); c.position.copy(camera.position); c.quaternion.copy(camera.quaternion); c.updateMatrixWorld();
@@ -322,20 +352,20 @@ function updateTrees(force) {
       const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2]; let ok = true;
       for (let k = 0; k < 5 && ok; k++) { const q = pl[k], N = q.normal; ok = N.x * x + N.y * y + N.z * z + q.constant > -16; } if (!ok) continue;
       const d = Math.hypot(x - X, y - Y, z - Z);
-      if (kind[i] < 5 && (level === 'full' || d < 600)) { cand[nc++] = i; dist[i] = d; } else put(d > far ? trees.far[kind[i] % 5] : trees.mid[kind[i] % 5], i);
+      if (kind[i] < 5 && (level === 'full' || d < 600)) { cand[nc++] = i; dist[i] = d; } else put(d > tinyD ? trees.tiny[kind[i] % 5] : d > far ? trees.far[kind[i] % 5] : trees.mid[kind[i] % 5], i);
     }
     const cs = nc > near ? cand.subarray(0, nc).sort((a, b) => dist[a] - dist[b]) : cand;
-    for (let q = 0; q < nc; q++) { const i = cs[q]; put(q < near ? trees.near[kind[i]] : dist[i] > far ? trees.far[kind[i]] : trees.mid[kind[i]], i); }
+    for (let q = 0; q < nc; q++) { const i = cs[q]; put(q < near ? trees.near[kind[i]] : dist[i] > tinyD ? trees.tiny[kind[i]] : dist[i] > far ? trees.far[kind[i]] : trees.mid[kind[i]], i); }
   }
   all.forEach(done);
 }
 // 陰影只在太陽或視角範圍改變時重算。這時才放入所有樹，不管是否在畫面內
 const tiny = new THREE.WebGLRenderTarget(1, 1); let shadowAt = -1e9;
 function updateShadow() {
-  if (!shadowDirty) return; const t = performance.now(); if (touch && t - shadowAt < 1200) return; shadowAt = t; shadowDirty = false;   // 手機：陰影重算很重，連續載入建築時最多 1.2 秒一次
+  if (!shadowDirty || T && !T.sh) return; const t = performance.now(); if (touch && t - shadowAt < 1200) return; shadowAt = t; shadowDirty = false;   // 手機：陰影重算很重，連續載入建築時最多 1.2 秒一次
   const sh = trees ? [...trees.shMid, ...trees.shFar] : []; for (const m of sh) m.count = 0;
   if (treesOn && trees) { const { P, kind } = trees, r = sf.r * 1.5 + 30, R = r * r; for (let i = 0; i < trees.n; i++) { const x = P[i * 3] - sf.c.x, z = P[i * 3 + 2] - sf.c.z; if (x * x + z * z < R * 1.6) put((sf.r > (touch ? 250 : 600) ? trees.shFar : trees.shMid)[kind[i] % 5], i); } }
-  sh.forEach(done); renderer.shadowMap.needsUpdate = true; const hide = touch && trees ? [...trees.near, ...trees.mid, ...trees.far].filter(m => m.visible) : []; for (const m of hide) m.visible = false;   // 這次只要陰影，手機不必連樹再畫一遍
+  sh.forEach(done); renderer.shadowMap.needsUpdate = true; const hide = touch && trees ? [...trees.near, ...trees.mid, ...trees.far, ...trees.tiny].filter(m => m.visible) : []; for (const m of hide) m.visible = false;   // 這次只要陰影，手機不必連樹再畫一遍
   renderer.setRenderTarget(tiny); renderer.render(scene, camera); renderer.setRenderTarget(null); for (const m of hide) m.visible = true; for (const m of sh) m.visible = false;
 }
 function setTrees(on) { treesOn = on; $('trees').setAttribute('aria-pressed', on); shadowDirty = true; }
@@ -368,7 +398,7 @@ function showBase(b, on) { for (const p of b.parts || []) { const ix = p.mesh.ge
 // 樓梯：details.json 的 stairs 是 [起點 x, z, 終點 x, z, 半寬]，這條帶子裡一律可走，高度取模型表面；後面再加兩個數字就是兩端的高度（沒有模型表面的短接道）
 const stairs = [], onStairs = (x, z, list = stairs, more = 0) => list.some(([a, b, c, d, w]) => { const l = Math.hypot(c - a, d - b), u = (c - a) / l, v = (d - b) / l, f = (x - a) * u + (z - b) * v, s = (z - b) * u - (x - a) * v; return f > -more && f < l + more && Math.abs(s) < w + more; });
 // 先登記每一棟（名稱、範圍、說明），模型檔等走近，或等主畫面都好了再下載
-const pending = [], NEAR = touch ? 260 : 450; let loadingDetail = null, idleLoad = false;
+const pending = [], NEAR = T ? T.load : 450; let loadingDetail = null, idleLoad = false;
 function register(d) {
   const old = (d.replaces || []).map(k => buildings.find(b => b.ex.label === k || b.id === k)).filter(Boolean), v = d.bbox;
   const b = old[0] || { id: d.label, ex: { label: d.label, height: d.height, floors: d.floors, landmark: true, guessed: d.guessed, photos: d.photos }, named: true, geos: [], box: new THREE.Box3(V(v[0], v[1], v[2]), V(v[3], v[4], v[5])) };
@@ -379,11 +409,13 @@ function register(d) {
 }
 // 一次下載一棟，最近的優先。手機只在走近時下載；電腦在地面圖好了以後，把其餘的也在背景補齊
 function pump(all) {
-  if (loadingDetail) return loadingDetail; const p = fly ? fly.q : camera.position; let best = null, bd = all || idleLoad ? 1e9 : NEAR;
-  for (const q of pending) { const e = q.box.distanceToPoint(p), d = q.d.always ? Math.min(e, 200) : e; // always：球場、裝置藝術，遠處也要看得到，先下載
+  if (loadingDetail) return loadingDetail; const p = fly ? fly.q : camera.position; let best = null, bd = all || idleLoad ? 1e9 : T ? Math.max(2, T.load) : NEAR;
+  for (const q of pending) { if (T && !T.n && !q.d.always) continue; const e = q.box.distanceToPoint(p), d = q.d.always ? Math.min(e, T ? Math.max(1, T.load - 1) : 200) : e; // always：球場、裝置藝術，遠處也要看得到，先下載
     if (d < bd) { bd = d; best = q; } }
-  if (!best) return null; const n = pending.indexOf(best); pending.splice(n, 1);
-  return loadingDetail = loadDetail(best).catch(e => { console.warn(best.d.file, e); if (++best.tries < 3) setTimeout(() => pending.push(best), 4000 * best.tries); }).finally(() => { loadingDetail = null; showCount(); });
+  if (!best) return null;
+  if (T && !best.d.always && !all) { const mine = details.filter(own); if (mine.length >= T.n && bd > Math.max(0, ...mine.map(q => q.box.distanceToPoint(p))) - 30) return null; }   // 手機：同時只留最近的幾棟
+  diag.doing = '載入 ' + best.d.label; const n = pending.indexOf(best); pending.splice(n, 1);
+  return loadingDetail = loadDetail(best).catch(e => { console.warn(best.d.file, e); if (++best.tries < 3) setTimeout(() => pending.push(best), 4000 * best.tries); }).finally(() => { loadingDetail = null; diag.doing = '看畫面'; showCount(); });
 }
 const showCount = () => { $('fineB').textContent = `${details.length} / ${details.length + pending.length + (loadingDetail ? 1 : 0)}，共下載 ${(bytes / 1e6).toFixed(0)} MB`; };
 // 球場是一層一層鋪的，每層只差 3 到 5 公分；從高處看深度分不清，照順序往前推，才不會閃
@@ -408,10 +440,12 @@ async function loadDetail({ d, b, old, box, built }) { // built：手機釋放�
   group.visible = false; scene.add(group); details.push({ d, b, group, old, box, far: (d.far || 700) * (touch ? .45 : 1), always: !old.length }); lod.key = ''; swapDetails(); shadowDirty = true;
 }
 // 手機：離開夠遠的照片版整棟釋放，省記憶體；走回來會再載入。擋路和地板的資料很小，留著
-const KEEP = NEAR * (lite ? 1.3 : 1.6);
+const KEEP = T ? T.keep : 1e9;
+const own = q => q.d.solid && !q.d.ground && !q.d.always;
 function release() {
+  const mine = details.filter(own).map(q => [q.box.distanceToPoint(camera.position), q]).sort((a, b) => a[0] - b[0]), over = new Set(mine.slice(T.n).map(a => a[1]));
   for (let i = details.length; i--;) {
-    const q = details[i]; if (!q.d.solid || q.d.ground || q.d.always || q.box.distanceToPoint(camera.position) < KEEP) continue;
+    const q = details[i]; if (!own(q) || !over.has(q) && q.box.distanceToPoint(camera.position) < KEEP) continue;
     if (q.group.visible) { q.group.visible = false; q.old.forEach(b => showBase(b, true)); }
     q.group.traverse(m => { if (!m.isMesh) return; const k = picks.indexOf(m); if (k >= 0) picks.splice(k, 1); m.geometry.dispose(); for (const t of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap']) m.material[t]?.dispose(); m.material.dispose(); });
     if (!q.old.length) q.b.geos.length = 0; scene.remove(q.group); details.splice(i, 1); pending.push({ d: q.d, b: q.b, old: q.old, box: q.box, tries: 0, built: true }); shadowDirty = true;
@@ -583,53 +617,70 @@ function step(now) {
   }
   const near = walking ? .2 : THREE.MathUtils.clamp(camera.position.distanceTo(controls.target) * .02, .15, 20); if (Math.abs(near - camera.near) > near * .1) { camera.near = near; camera.updateProjectionMatrix(); }
   for (const m of waterMats) m.normalMap.offset.set(now * .000012, now * .000019);
-  sky.position.copy(camera.position); fitShadow(); if (now - pumped > 250) { pumped = now; if (touch) release(); pump(); } draw(); showNames();
+  sky.position.copy(camera.position); fitShadow(); if (now - pumped > (T ? T.gap : 250) && !(T && loadingDetail)) { pumped = now; if (touch) release(); pump(); } draw(); showNames();
   if (++frames && now - mark > 1000) { { const f = frames * 1000 / (now - mark); $('fps').textContent = Math.round(f); if (now - mark < 1600 && now > 4000 && trees) adapt(f); $('fine').textContent = trees ? trees.near.reduce((a, m) => a + m.count, 0).toLocaleString() + ' 棵' : ''; } frames = 0; mark = now; $('tris').textContent = renderer.info.render.triangles.toLocaleString(); $('calls').textContent = renderer.info.render.calls; $('res').textContent = `${cv.width}×${cv.height}`; }
 }
-/* ---------- 顯示晶片重設 ----------
-   手機記憶體吃緊或切到別的 app 時，系統會收回 WebGL，之後再還回來。three.js 會重新上傳一般貼圖，
-   但環境光（畫在 render target 上）不會自己重畫，背光面就會全黑。所以要自己重建環境光、陰影和地面圖。 */
-const cv0 = renderer.domElement; let lostTimer = 0;
+/* ---------- 3D 畫面被系統收回 ---------- */
+const cv0 = renderer.domElement;
 function overlay(text, button) { $('load').hidden = !text; $('msg').textContent = text || ''; $('again').hidden = !button; }
-$('again').onclick = () => location.reload();
-cv0.addEventListener('webglcontextlost', e => { e.preventDefault(); diag.lost++; note('顯示晶片被系統重設'); saveDiag(); overlay('畫面被系統中斷，正在恢復…'); clearTimeout(lostTimer); lostTimer = setTimeout(() => overlay('畫面沒有自動恢復。', true), 5000); });
-cv0.addEventListener('webglcontextrestored', async () => {
-  clearTimeout(lostTimer);
+const view = () => ({ p: camera.position.toArray(), t: controls.target.toArray(), q: camera.quaternion.toArray(), walk: walking, hour: +$('hour').value });
+const live = () => ({ s: Math.round((performance.now() - t0) / 1000), n: details.length, doing: diag.doing, mb: diag.mb || 0, tris: Math.round(renderer.info.render.triangles / 1e4), tier, hidden: document.hidden });
+const save = end => { if (touch) { st.at = Date.now(); st.end = !!end; st.live = window.campus || end === undefined ? live() : st.live; store.set(st); } };
+function reload() { if (window.campus) { st.cam = view(); st.camAt = Date.now(); } save(true); location.reload(); }
+$('again').onclick = reload;
+cv0.addEventListener('webglcontextlost', e => {
+  e.preventDefault(); diag.lost++;
+  if (!touch) return overlay('畫面被系統中斷，正在恢復…');
+  renderer.setAnimationLoop(null); const old = st.log.filter(q => Date.now() - q.at < 6e5).length; st.log.push({ ...live(), at: Date.now(), why: '畫面被收回' });
+  const go = () => { if (document.hidden) return document.addEventListener('visibilitychange', go, { once: true }); setTimeout(reload, 600); };
+  if (document.hidden) { overlay('切到別的 app 時畫面被收回，正在重新載入…'); return go(); }
+  if (pinned != null || tier >= 3 || old >= 4) { save(true); return overlay(`3D 畫面被手機收回（省記憶體等級 ${tier}）。${lossText(st.log.at(-1))}`, true); }
+  st.auto = tier + 1; overlay(`3D 畫面被手機收回，改用更省記憶體的等級 ${tier + 1} 重新載入…`); go();
+});
+cv0.addEventListener('webglcontextrestored', async () => {   // 電腦版：重建環境光、陰影和地面圖
+  if (touch) return;
   try {
-    pmrem = new THREE.PMREMGenerator(renderer); envRT = null; tiny.dispose(); sun.shadow.map?.dispose(); sun.shadow.map = null;
-    if (touch) { renderer.setPixelRatio(Math.min(devicePixelRatio, diag.lost > 1 ? 1 : 1.5)); resize(); for (const q of details) q.far = Math.min(q.far, (q.d.far || 700) * .35); }   // 記憶體不夠才會走到這裡，恢復後畫細一點點就好
-    setHour(+$('hour').value); shadowAt = -1e9; lod.key = '';
-    if (groundMat?.map) { const old = groundMat.map; groundMat.map = await groundImage(touch ? 'ground_fast.webp' : 'ground_cover.webp'); old.dispose(); }
+    pmrem = new THREE.PMREMGenerator(renderer); envRT = null; tiny.dispose(); sun.shadow.map?.dispose(); sun.shadow.map = null; setHour(+$('hour').value); shadowAt = -1e9; lod.key = '';
+    if (groundMat?.map) { const old = groundMat.map; groundMat.map = await groundImage('ground_cover.webp'); old.dispose(); }
   } catch (e) { note(e); }
-  overlay(''); saveDiag();
+  overlay('');
 });
 // 估計顯示記憶體：網格加貼圖
 function gpuMB() {
   const G = new Set(), T = new Set(); let n = 0;
-  const tex = t => { if (!t?.isTexture || T.has(t)) return; T.add(t); const i = t.image; if (i?.width) n += i.width * i.height * 4 * (t.generateMipmaps === false ? 1 : 1.33); };
+  const tex = t => { if (!t?.isTexture || T.has(t)) return; T.add(t); const i = wh(t); if (i.width) n += i.width * i.height * 4 * (t.generateMipmaps === false ? 1 : 1.33); };
   scene.traverse(m => { const g = m.geometry; if (!g) return; if (!G.has(g)) { G.add(g); for (const k in g.attributes) n += g.attributes[k].array?.byteLength || 0; n += g.index?.array.byteLength || 0; } if (m.instanceMatrix) n += m.instanceMatrix.array.byteLength; for (const M of [m.material].flat()) for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'bumpMap']) tex(M[k]); });
-  return Math.round((n + wallDetailBytes() + sun.shadow.mapSize.x ** 2 * 4 + cv0.width * cv0.height * 40) / 1e6);
+  return Math.round((n + wallDetailBytes() + sun.shadow.mapSize.x ** 2 * 4 + cv0.width * cv0.height * (T && !T.aa ? 12 : 40)) / 1e6);
 }
-const saveDiag = end => { if (touch) store.set({ at: Date.now(), end: !!end, mb: diag.mb, n: details.length, lost: diag.lost, err: diag.err, ver: VER }); };
+const lossText = q => `開啟後 ${q.s} 秒、${q.n} 棟、${q.doing}、約 ${q.mb} MB、${q.tris} 萬面${q.hidden ? '、在背景' : ''}`;
 function showDiag() {
-  const p = diag.prev; diag.mb = gpuMB(); $('diag').textContent = `${$('gpu').textContent}・約 ${diag.mb} MB・${details.length} 棟${lite ? '・省記憶體' : ''}\n重設 ${diag.lost} 次・錯誤：${diag.err || '無'}${p && !p.end ? `\n上次中斷：${p.mb} MB、${p.n} 棟、重設 ${p.lost} 次${p.err ? '、' + p.err : ''}` : ''}\n${VER}`;
-  if (!document.hidden) saveDiag();
+  diag.mb = gpuMB(); const a = st.log[0], z = st.log.at(-1); $('diag').textContent = `${VER}・等級 ${tier}${pinned != null ? '（指定）' : ''}・${$('gpu').textContent}\n約 ${diag.mb} MB・${details.length} 棟・${Math.round(renderer.info.render.triangles / 1e4)} 萬面`
+    + (a ? `\n中斷 ${st.log.length} 次。第一次（等級 ${a.tier}，${a.why}）：${lossText(a)}${z !== a ? `\n最近（等級 ${z.tier}）：${lossText(z)}` : ''}` : '\n中斷 0 次') + (diag.err ? `\n錯誤：${diag.err}` : '');
+  if (!document.hidden) save(false);
 }
-if (touch) { $('diag').hidden = false; addEventListener('pagehide', () => saveDiag(true)); document.addEventListener('visibilitychange', () => saveDiag(document.hidden));
-  setInterval(() => { if (!window.campus) return; showDiag(); const stuck = !diag.off && !document.hidden && !benching && !renderer.getContext().isContextLost() && performance.now() - diag.beat > 4000; diag.stall = stuck ? diag.stall + 1 : 0; if (diag.stall > 1) { diag.stall = 0; note('畫面停住超過 4 秒'); renderer.setAnimationLoop(null); renderer.setAnimationLoop(frame); } }, 3000); }
+if (touch) {
+  $('diag').hidden = false; $('tierBox').hidden = false; $('tier').value = pinned != null ? pinned : 'auto';
+  $('tier').onchange = e => { st.pick = e.target.value === 'auto' ? null : +e.target.value; st.auto = 1; st.log = []; try { history.replaceState(null, '', location.pathname); } catch { /* 內嵌時不能改網址 */ } reload(); };
+  addEventListener('pagehide', () => save(true)); document.addEventListener('visibilitychange', () => window.campus && save(document.hidden)); let stall = 0;
+  setInterval(() => { if (!window.campus) return save(false); if (renderer.getContext().isContextLost()) return; showDiag(); stall = !diag.off && !document.hidden && !benching && performance.now() - diag.beat > 4000 ? stall + 1 : 0; if (stall > 1) { stall = 0; note('畫面停住超過 4 秒'); renderer.setAnimationLoop(null); renderer.setAnimationLoop(frame); } }, 2000);
+}
 try {
   resize(); hint();
-  const [model, inst] = await Promise.all([download(MODEL).then(b => b.text()).then(JSON.parse), download('instances.json').then(b => b.text()).then(JSON.parse), download('fields.json').then(b => b.text()).then(readFields)]), fast = groundImage('ground_fast.webp');
+  const [model, inst] = await Promise.all([download(MODEL).then(b => b.text()).then(JSON.parse), download('instances.json').then(b => b.text()).then(JSON.parse), download('fields.json').then(b => b.text()).then(readFields)]), fast = groundImage(tier > 0 ? 'ground_phone.webp' : 'ground_fast.webp');
   tDown = performance.now() - t0; $('msg').textContent = '整理場景…';
-  const parts = Object.fromEntries(await Promise.all(model.map(async ([n, b]) => [n, await parse64(b)])));
+  diag.doing = '整理場景'; const parts = {};
+  if (T) for (const q of model) { diag.doing = '整理 ' + q[0]; parts[q[0]] = await parse64(q[1]); q[1] = ''; }   // 手機一次只解開一個，字串用完就放掉
+  else Object.assign(parts, Object.fromEntries(await Promise.all(model.map(async ([n, b]) => [n, await parse64(b)]))));
   buildScene([parts.buildings.scene, parts.terrain.scene, parts.surfaces.scene]); buildTrees(inst, parts); groundMat.map = await fast;
-  controls.target.copy(GROUPS[0][1][0][1]); camera.position.copy(GROUPS[0][1][0][2]); controls.update(); setHour(+$('hour').value);
+  controls.target.copy(GROUPS[0][1][0][1]); camera.position.copy(GROUPS[0][1][0][2]); controls.update(); const back = touch && st.cam && Date.now() - st.camAt < 12e4 ? st.cam : null; st.cam = null;
+  if (back) { $('hour').value = back.hour; if (back.walk) { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(...back.q)); setWalk(true, [back.p[0], back.p[2], back.p[0] + f.x * 10, back.p[2] + f.z * 10]); } else { camera.position.set(...back.p); controls.target.set(...back.t); controls.update(); } }
+  setHour(+$('hour').value);
   for (const b of buildings.filter(b => b.named).sort((a, c) => a.ex.label.localeCompare(c.ex.label, 'zh-Hant'))) { const o = document.createElement('option'); o.value = b.ex.label; $('names').append(o); }
-  frame(performance.now());
+  diag.doing = '第一個畫面'; frame(performance.now());
   $('time').textContent = `${((performance.now() - t0) / 1000).toFixed(1)} 秒，${(bytes / 1e6).toFixed(1)} MB`; $('load').hidden = true;
-  renderer.setAnimationLoop(frame); startWallDetail(); // 牆面貼圖等第一個畫面出來才下載
+  renderer.setAnimationLoop(frame); diag.doing = '牆面貼圖和周圍道路'; if (T && !T.wall) setWallDetail(false); else startWallDetail(); // 牆面貼圖等第一個畫面出來才下載
   const around = loadAround().catch(e => console.warn('周圍道路沒有載入', e));
   download('details.json').then(b => b.text()).then(t => { JSON.parse(t).forEach(register); showCount(); });
   if (touch) { $('sharp').textContent = '手機版'; showCount(); } else groundImage('ground_cover.webp').then(t => { const old = groundMat.map; groundMat.map = t; old.dispose(); $('sharp').textContent = `${(bytes / 1e6).toFixed(0)} MB`; }).catch(e => { console.warn(e); $('sharp').textContent = '快速版'; }).finally(() => { idleLoad = !touch; showCount(); });
-  window.campus = { diag, gpuMB, release, around, showNames, roadNames, scene, floors, free, pump, pending, loadAll: async () => { while (pending.length || loadingDetail) await pump(true); }, stairs, draw, floorAt, stepWalk, key, eye, details, adapt, LEVELS, fitShadow, get trees() { return trees; }, setHour, setLevel: v => level = v, stats: () => ({ ...renderer.info.render }), bench, setTrees, setWalk, focus, buildings, camera, controls, goTo, at, ground, renderer, times: () => ({ download: tDown, bytes }) };
+  window.campus = { diag, gpuMB, st, tier, release, around, showNames, roadNames, scene, floors, free, pump, pending, loadAll: async () => { while (pending.length || loadingDetail) await pump(true); }, stairs, draw, floorAt, stepWalk, key, eye, details, adapt, LEVELS, fitShadow, get trees() { return trees; }, setHour, setLevel: v => level = v, stats: () => ({ ...renderer.info.render }), bench, setTrees, setWalk, focus, buildings, camera, controls, goTo, at, ground, renderer, times: () => ({ download: tDown, bytes }) };
 } catch (e) { fail(e); }
