@@ -1,10 +1,11 @@
 import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes, setWallSize } from './wall_detail.js';
 import * as THREE from 'three';
-import { makeAO, leafA } from './ao.js?v=56';
+import { makeAO, leafA } from './ao.js?v=57';
+import { makeLake, splitLake, wetGround } from './lake.js?v=57';   // 成功湖的水面
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { makeGreet, greetImage, ON as GREET } from './greet.js?v=56';   // 新年
+import { makeGreet, greetImage, ON as GREET } from './greet.js?v=57';   // 新年
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // 模型都在 campus.json（每行一個 base64 的 glb），由 pack_detail.py 產生。樹和路燈的位置在 instances.json。
@@ -32,7 +33,7 @@ const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
 /* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
    逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
-const VER = 'v56';
+const VER = 'v57';
 const WALK = false;   // 「走進校園」暫時停用（按鈕反灰）；改成 true 就全部恢復
 const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
@@ -117,7 +118,7 @@ function setHour(h) {
   const old = envRT; envRT = pmrem.fromScene(envScene, 0, 1, 20000); old?.dispose();
   envScene.remove(sky); scene.add(sky); sky.material = newSky; Z.copy(z0);
   scene.environment = envRT.texture; scene.environmentIntensity = .72;
-  for (const m of waterMats) { m.envMap = envRT.texture; m.envMapIntensity = 1; }
+  for (const m of waterMats) { m.envMap = envRT.texture; m.envMapIntensity = 1; } if (lake) { lake.mat.envMap = envRT.texture; lake.touchUp(); }
   const hh = Math.floor(h), mm = Math.round((h - hh) * 60);
   $('hourOut').textContent = `${hh}:${String(mm).padStart(2, '0')}`;
   fitShadow(true);
@@ -139,7 +140,7 @@ function fitShadow(force) {
 
 /* ---------- 載入模型 ---------- */
 let walking = false, bytes = 0, tDown = 0;
-const picks = [], buildings = [], waterMats = [];
+const picks = [], buildings = [], waterMats = []; let lake = null, lakeGeo = null;
 let grid, mask, groundMat, farLand;
 async function groundImage(url) { // 地面圖：先用壓縮版快速顯示，再換成無損原圖
   const bmp = await createImageBitmap(await download(url), { colorSpaceConversion: 'none' }), t = new THREE.Texture(bmp);
@@ -223,7 +224,7 @@ function buildTerrain(g) {
     grid[Math.round((z - b.min.z) / S) * CAMPUS.nx + Math.round((x - b.min.x) / S)] = p.getY(i);
   }
   cutCells(g, S);
-  groundMat = new THREE.MeshStandardMaterial({ name: 'ground_cover', roughness: .95, metalness: 0 }); wallDetail(groundMat);
+  groundMat = new THREE.MeshStandardMaterial({ name: 'ground_cover', roughness: .95, metalness: 0 }); wallDetail(groundMat); wetGround(groundMat);
   const m = new THREE.Mesh(g, groundMat); m.receiveShadow = m.castShadow = true; scene.add(m);
 }
 // 地形大多是 5 公尺方格；挖過的地方（實齋南側通道）三角形不照方格切，那幾格改查真正的三角形
@@ -290,7 +291,7 @@ function buildScene(scenes) {
     const g = mergeGeometries(list.map(l => l.g)); let M = mat;
     if (cat === 'water') {
       const p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / 31, p.getZ(i) / 31);
-      M = new THREE.MeshStandardMaterial({ color: new THREE.Color(.045, .075, .05), roughness: .42, metalness: 0, normalMap: rippleMap(), normalScale: new THREE.Vector2(.05, .05) }); waterMats.push(M);
+      M = new THREE.MeshStandardMaterial({ color: new THREE.Color(.045, .075, .05), roughness: .42, metalness: 0, normalMap: rippleMap(), normalScale: new THREE.Vector2(.05, .05) }); waterMats.push(M); if (g.index) { const [a, b] = splitLake(g); if (a.index.count) { lakeGeo = a; g.setIndex(b.index); } }
     } else { const n = blenderOnly(M); if (n?.noise_color_a) noisy(M, n.noise_color_a, M.name === 'far_land' ? [.15, .17, .11] : n.noise_color_b, n.noise_scale_per_m); if (M.map) M.map.anisotropy = touch ? 4 : 16; }
     if (cat === 'road' || cat === 'pitch' || cat === 'path') { const k = /mark/.test(M.name) ? -4 : -2; Object.assign(M, { polygonOffset: true, polygonOffsetFactor: k, polygonOffsetUnits: k }); } // 標線只比路面高 2 公分
     wallDetail(M); M.side = THREE.DoubleSide; M.shadowSide = THREE.DoubleSide;
@@ -394,7 +395,7 @@ function updateTrees(force) {
 // 陰影只在太陽或視角範圍改變時重算。這時才放入所有樹，不管是否在畫面內
 const tiny = new THREE.WebGLRenderTarget(1, 1); let shadowAt = -1e9;
 function updateShadow() {
-  if (!shadowDirty || T && !T.sh) return; const t = performance.now(); if (touch && t - shadowAt < 1200) return; shadowAt = t; shadowDirty = false;   // 手機：陰影重算很重，連續載入建築時最多 1.2 秒一次
+  if (!shadowDirty || T && !T.sh) return; const t = performance.now(); if (touch && t - shadowAt < 1200) return; shadowAt = t; shadowDirty = false; shadowN++;   // 手機：陰影重算很重，連續載入建築時最多 1.2 秒一次
   const sh = trees ? [...trees.shMid, ...trees.shFar] : []; for (const m of sh) m.count = 0;
   if (treesOn && trees) { const { P, kind } = trees, r = sf.r * 1.5 + 30, R = r * r; for (let i = 0; i < trees.n; i++) { const x = P[i * 3] - sf.c.x, z = P[i * 3 + 2] - sf.c.z; if (x * x + z * z < R * 1.6) put((sf.r > (touch ? 250 : 600) ? trees.shFar : trees.shMid)[kind[i] % 5], i); } }
   sh.forEach(done); renderer.shadowMap.needsUpdate = true; const hide = touch && trees ? [...trees.near, ...trees.mid, ...trees.far, ...trees.tiny].filter(m => m.visible) : []; for (const m of hide) m.visible = false;   // 這次只要陰影，手機不必連樹再畫一遍
@@ -402,7 +403,8 @@ function updateShadow() {
 }
 function setTrees(on) { treesOn = on; $('trees').setAttribute('aria-pressed', on); shadowDirty = true; }
 let greet = null;   // 新年字樣
-function draw() { swapDetails(); updateTrees(benching); updateShadow(); greet?.update(camera, walking); if (aoOn) ao.render(scene, camera); else renderer.render(scene, camera); }
+let shadowN = 0, lookOnly = false;
+function draw() { swapDetails(); updateTrees(benching); updateShadow(); greet?.update(camera, walking); if (lake && !lookOnly) { camera.updateMatrixWorld(); lake.reflect(camera, trees ? [...trees.near, ...trees.mid, ...trees.far, ...trees.tiny, ...(greet?.mesh ? [greet.mesh] : [])] : [], details, treesOn, `${details.length}|${shadowN}|${treesOn}|${renderer.toneMappingExposure}`); } if (aoOn) ao.render(scene, camera); else renderer.render(scene, camera); }
 
 /* ---------- 個別建築的細緻版 ----------
    details.json 列出每一棟：{ file, replaces: [現有建築的 label 或 osm_id], label, height, floors, walk, clear: [[x, z, 半徑]], far }
@@ -635,6 +637,7 @@ $('trees').onclick = () => setTrees(!treesOn);
 $('walls').onclick = e => { const v = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', v); setWallDetail(v); };
 const setAO = on => { aoOn = on; $('ao').setAttribute('aria-pressed', on); if (!on) ao.free(); }, setGrade = on => { renderer.toneMappingExposure = on ? -1 : 1; $('grade').setAttribute('aria-pressed', on); };
 setAO(aoOn); $('ao').onclick = () => setAO(!aoOn); $('grade').onclick = () => setGrade(renderer.toneMappingExposure > 0);
+const setRefl = on => { lake?.set(on); $('refl').setAttribute('aria-pressed', on); }; $('refl').onclick = () => setRefl(!lake?.on);
 $('names2').onclick = e => { namesOn = !namesOn; e.currentTarget.setAttribute('aria-pressed', namesOn); };
 $('level').onchange = e => { level = e.target.value; };
 $('info').querySelector('button').onclick = () => select(null);
@@ -671,9 +674,9 @@ function step(now) {
     controls.update(); const g = ground(camera.position.x, camera.position.z) + 4; if (camera.position.y < g) camera.position.y = g;
   }
   const near = walking ? .2 : THREE.MathUtils.clamp(camera.position.distanceTo(controls.target) * .02, .15, 20); if (Math.abs(near - camera.near) > near * .1) { camera.near = near; camera.updateProjectionMatrix(); }
-  for (const m of waterMats) m.normalMap.offset.set(now * .000012, now * .000019);
+  for (const m of waterMats) m.normalMap.offset.set(now * .000012, now * .000019); lake?.tick(now);
   sky.position.copy(camera.position); fitShadow(); if (now - pumped > (T ? T.gap : 250) && !(T && loadingDetail)) { pumped = now; if (touch) release(); pump(); } draw(); showNames();
-  if (++frames && now - mark > 1000) { { const f = frames * 1000 / (now - mark); $('fps').textContent = Math.round(f); if (now - mark < 1600 && now > 4000 && trees) adapt(f); $('fine').textContent = trees ? trees.near.reduce((a, m) => a + m.count, 0).toLocaleString() + ' 棵' : ''; } frames = 0; mark = now; $('tris').textContent = renderer.info.render.triangles.toLocaleString(); $('calls').textContent = renderer.info.render.calls; $('res').textContent = `${cv.width}×${cv.height}`; }
+  if (++frames && now - mark > 1000) { { const f = frames * 1000 / (now - mark); $('fps').textContent = Math.round(f); if (now - mark < 1600 && now > 4000 && trees) { adapt(f); lake?.adapt(f); } $('fine').textContent = trees ? trees.near.reduce((a, m) => a + m.count, 0).toLocaleString() + ' 棵' : ''; } frames = 0; mark = now; $('tris').textContent = renderer.info.render.triangles.toLocaleString(); $('calls').textContent = renderer.info.render.calls; $('res').textContent = `${cv.width}×${cv.height}`; }
 }
 /* ---------- 3D 畫面被系統收回 ---------- */
 const cv0 = renderer.domElement;
@@ -727,6 +730,7 @@ try {
   if (T) for (const q of model) { diag.doing = '整理 ' + q[0]; parts[q[0]] = await parse64(q[1]); q[1] = ''; }   // 手機一次只解開一個，字串用完就放掉
   else Object.assign(parts, Object.fromEntries(await Promise.all(model.map(async ([n, b]) => [n, await parse64(b)]))));
   buildScene([parts.buildings.scene, parts.terrain.scene, parts.surfaces.scene]); buildTrees(inst, parts); groundMat.map = await fast;
+  if (lakeGeo) { const t0 = performance.now(); lake = makeLake({ renderer, scene, geo: lakeGeo, ripple: rippleMap(), ground, touch, sky }); lake.plantLater(trees, batch); lake.info.ms = Math.round(performance.now() - t0); setRefl(lake.on); }
   { const o = opening(); controls.target.copy(o.t); camera.position.copy(o.p); } controls.update(); const back = touch && st.cam && Date.now() - st.camAt < 12e4 ? st.cam : null; st.cam = null;
   if (back) { $('hour').value = back.hour; if (back.walk) { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(...back.q)); setWalk(true, [back.p[0], back.p[2], back.p[0] + f.x * 10, back.p[2] + f.z * 10]); } else { camera.position.set(...back.p); controls.target.set(...back.t); controls.update(); } }
   setHour(+$('hour').value);
@@ -739,5 +743,5 @@ try {
   const around = loadAround().catch(e => console.warn('周圍道路沒有載入', e));
   download('details.json').then(b => b.text()).then(t => { JSON.parse(t).forEach(register); showCount(); });
   if (touch) { $('sharp').textContent = '手機版'; showCount(); } else groundImage('ground_cover.webp').then(t => { const old = groundMat.map; groundMat.map = t; old.dispose(); $('sharp').textContent = `${(bytes / 1e6).toFixed(0)} MB`; }).catch(e => { console.warn(e); $('sharp').textContent = '快速版'; }).finally(() => { idleLoad = !touch; showCount(); });
-  window.campus = { greet, ao, setAO, setGrade, bench, diag, gpuMB, st, tier, release, around, showNames, roadNames, scene, floors, solids, free, pump, pending, loadAll: async () => { while (pending.length || loadingDetail) await pump(true); }, stairs, draw, floorAt, stepWalk, key, eye, details, adapt, LEVELS, fitShadow, get trees() { return trees; }, setHour, setLevel: v => level = v, stats: () => ({ ...renderer.info.render }), bench, setTrees, setWalk, focus, buildings, camera, controls, goTo, at, ground, renderer, times: () => ({ download: tDown, bytes }) };
+  window.campus = { lake, setRefl, greet, ao, setAO, setGrade, bench, diag, gpuMB, st, tier, release, around, showNames, roadNames, scene, floors, solids, free, pump, pending, loadAll: async () => { while (pending.length || loadingDetail) await pump(true); }, stairs, draw, floorAt, stepWalk, key, eye, details, adapt, LEVELS, fitShadow, get trees() { return trees; }, setHour, setLevel: v => level = v, stats: () => ({ ...renderer.info.render }), bench, setTrees, setWalk, focus, buildings, camera, controls, goTo, at, ground, renderer, times: () => ({ download: tDown, bytes }) };
 } catch (e) { fail(e); }
