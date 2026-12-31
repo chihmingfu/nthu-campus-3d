@@ -1,10 +1,10 @@
 import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes, setWallSize } from './wall_detail.js';
 import * as THREE from 'three';
-import { makeAO, leafA } from './ao.js?v=49';
+import { makeAO, leafA } from './ao.js?v=49.1';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { makeGreet, greetImage, ON as GREET } from './greet.js?v=49';   // 新年
+import { makeGreet, greetImage, ON as GREET } from './greet.js?v=49.1';   // 新年
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // 模型都在 campus.json（每行一個 base64 的 glb），由 pack_detail.py 產生。樹和路燈的位置在 instances.json。
@@ -32,7 +32,8 @@ const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
 /* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
    逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
-const VER = 'v49';
+const VER = 'v49.1';
+const WALK = false;   // 「走進校園」暫時停用（按鈕反灰）；改成 true 就全部恢復
 const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
   { dpr: 1.75, aa: false, sh: 1024, near: 14, min: 6, max: 30, far: 110, tiny: 480, load: 200, keep: 330, n: 10, gap: 700, wall: 512, tex: 512 },
@@ -562,6 +563,7 @@ function focus(b) { const w = b.view; if (w) { goTo(V(w[0], w[1], w[2]), V(w[3],
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 // 打開網頁的第一個畫面：正門外的上空往南看整個校園（Jimmy 指定的視角）。直式畫面窄，沿同一方向退後、升高
 const opening = () => { const k = THREE.MathUtils.clamp((1.35 - innerWidth / innerHeight) / .8, 0, 1); return { t: V(343, 60, 50), p: V(766, 153, -406).add(V(105, 45, -113).multiplyScalar(k)) }; };
+function noWalk(b) { if (!WALK) { b.disabled = true; b.title = '暫時停用'; } }
 const GROUPS = [ // 跳轉按鈕，依類別分組：[名稱, 看的點, 鏡頭位置]
   ['俯瞰', [['北側全景', V(330, 60, 60), V(820, 420, -760)], ['南側全景', V(250, 70, 250), V(-350, 480, 1080)], ['周圍道路', V(380, 60, 330), V(380, 2250, 1500)]]],
   ['校門', [['正門', V(674.6, 59.6, -249.4), V(681.4, 59.6, -258.4)], ['清華園門', V(389, 60, -36.4), V(383, 60.2, -36.4)], ['南門', V(-148.7, 89.6, 919.9), V(-155.6, 90.4, 926.8)]]],
@@ -578,7 +580,7 @@ const GROUPS = [ // 跳轉按鈕，依類別分組：[名稱, 看的點, 鏡頭�
 for (const [i, [g, list]] of GROUPS.entries()) { // 平常只展開第一組，免得面板太長
   const d = document.createElement('details'), h = document.createElement('summary'), r = document.createElement('div'); d.className = 'grp'; d.open = i < 1; d.name = 'places'; h.textContent = g; r.className = 'row'; d.append(h, r); $('places').append(d);
   for (const [n, t, p] of list) { const b = document.createElement('button'); b.textContent = n; b.onclick = () => { select(null); goTo(t.clone(), p.clone()); }; r.append(b); }
-  if (g === '景點') { const b = document.createElement('button'); b.textContent = '走克恭橋'; b.onclick = () => { select(null); setWalk(true, BRIDGE); }; r.append(b); }
+  if (g === '景點') { const b = document.createElement('button'); b.textContent = '走克恭橋'; noWalk(b); b.onclick = () => { select(null); setWalk(true, BRIDGE); }; r.append(b); }
 }
 const BRIDGE = [475.9, 106.6, 505.6, 86.4]; // 橋頭位置和面向的寄梅亭
 const key = {}, eye = { yaw: 0, pitch: 0, y: 0 }, stick = { x: 0, y: 0 };
@@ -596,6 +598,7 @@ function floorAt(x, z, from = eye.to) {
 const clearWay = (p, dx, dz) => { if (!rails.length || !(dx || dz)) return true; const d = V(dx, 0, dz).normalize(); const base = Math.max(eye.to, floorAt(p.x + d.x * .45, p.z + d.z * .45) ?? eye.to); for (const h of [.5, .95]) { wall.set(V(p.x, base + h, p.z), d); wall.far = .55; if (wall.intersectObjects(rails, false).length) return false; } return true; };
 const free = (x, z) => onStairs(x, z) ? floorAt(x, z) !== null : !solids.some(s => s.hit(x, z)) && (at(x, z) !== 1 || filled.at(x, z).length > 0) && at(x, z) !== 4 && floorAt(x, z) !== null; // 建築範圍內只有鋪面（門廊、挑空廣場）能走
 function setWalk(on, spot) {
+  if (on && !WALK) return;
   eye.to = undefined;
   walking = on; controls.enabled = !on; fly = null; $('walk').setAttribute('aria-pressed', on); $('orbit').setAttribute('aria-pressed', !on); $('stick').hidden = !(on && touch); hint();
   if (on) {
@@ -626,7 +629,7 @@ addEventListener('keydown', e => { if (/INPUT/.test(e.target.tagName)) return; k
 addEventListener('keyup', e => key[e.code] = false); addEventListener('blur', () => { for (const k in key) key[k] = false; });
 { const S = $('stick'), k = S.firstElementChild, move = e => { const r = S.getBoundingClientRect(); let x = (e.clientX - r.left) / r.width * 2 - 1, y = (e.clientY - r.top) / r.height * 2 - 1; const l = Math.max(1, Math.hypot(x, y)); stick.x = x / l; stick.y = y / l; k.style.transform = `translate(${stick.x * 34}px,${stick.y * 34}px)`; }, end = () => { stick.x = stick.y = 0; k.style.transform = ''; };
   S.addEventListener('pointerdown', e => { e.preventDefault(); S.setPointerCapture(e.pointerId); move(e); }); S.addEventListener('pointermove', e => S.hasPointerCapture(e.pointerId) && move(e)); S.addEventListener('pointerup', end); S.addEventListener('pointercancel', end); }
-$('orbit').onclick = () => walking && setWalk(false); $('walk').onclick = () => walking || setWalk(true);
+$('orbit').onclick = () => walking && setWalk(false); $('walk').onclick = () => walking || setWalk(true); noWalk($('walk'));
 $('hour').oninput = e => setHour(+e.target.value);
 $('trees').onclick = () => setTrees(!treesOn);
 $('walls').onclick = e => { const v = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', v); setWallDetail(v); };
