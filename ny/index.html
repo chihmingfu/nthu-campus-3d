@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-v="46"><head><meta name="robots" content="noindex"><base href="../"><meta charset="utf-8">
+<title>清大校園 3D 試作版</title>
+<meta name="claude:search" content="國立清華大學校本部的 3D 校園地圖試作版，用 three.js 即時算圖。可以旋轉、縮放、平移、用鍵盤或手指走動，點建築看名稱和高度，有窗戶、外牆顏色和約 2.9 萬棵樹，也能調整太陽時間並測量流暢度。Interactive 3D campus map viewer.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--ink:#22182a;--soft:#6a5f73;--plum:#7f1084;--paper:#fffffff2;--line:#e4dbe8}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;overflow:hidden;color-scheme:light;background:#cfe0ee;color:var(--ink);font:15px/1.5 "Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif}
+#view{position:fixed;inset:0;touch-action:none;outline:none}
+#view canvas{display:block}
+.box{position:fixed;background:var(--paper);border-radius:10px;box-shadow:0 2px 14px #2a103020}
+button,select,input{font:inherit;color:inherit}
+button{min-height:40px;padding:0 13px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer}
+button:hover{border-color:var(--plum)}button[aria-pressed=true]{background:var(--plum);border-color:var(--plum);color:#fff}
+:focus-visible{outline:3px solid #c679ca;outline-offset:1px}
+#panel{left:14px;top:14px;width:292px;max-height:calc(100% - 64px);overflow:auto;padding:14px 16px}
+h1{font-size:21px;line-height:1.2;margin:0;color:var(--plum);font-weight:700}
+summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;gap:8px}
+summary::-webkit-details-marker{display:none}summary::after{content:"收起";font-size:13px;color:var(--soft);flex:none}details:not([open])>summary::after{content:"展開"}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+label,.cap{display:block;margin-top:13px;font-size:13px;color:var(--soft)}
+input[type=range]{width:100%;accent-color:var(--plum);height:28px;margin:0}
+input[type=search]{width:100%;height:40px;font-size:16px;padding:0 11px;border:1px solid var(--line);border-radius:8px;background:#fff;margin-top:4px}
+select{width:100%;height:40px;border:1px solid var(--line);border-radius:8px;background:#fff;margin-top:4px;font-size:16px;padding:0 8px}.key{display:flex;align-items:center;gap:8px;font-size:13px;margin-top:4px}.key i{width:14px;height:14px;border-radius:3px;flex:none}
+.grp{border-top:1px solid var(--line)}.grp:last-child{border-bottom:1px solid var(--line)}.grp summary{min-height:38px;font-size:15px}.grp .row{margin:0 0 10px}
+.hint{font-size:13px;color:var(--soft);margin:10px 0 0}
+#perf{right:14px;top:14px;padding:10px 14px;font-size:13px;width:216px;font-variant-numeric:tabular-nums}
+#perf b{font-size:30px;line-height:1.1;font-weight:700}#perf dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:1px 10px;margin:6px 0 8px}#perf dt{color:var(--soft)}#perf dd{margin:0;text-align:right;overflow-wrap:anywhere}
+.cap2{font-size:13px;color:var(--soft);line-height:1.35}#bench{width:100%}#benchOut{margin:6px 0 0}
+#perf summary{min-height:44px}#perf:not([open]){width:auto;padding:0 12px}#perf:not([open]) b{font-size:17px}
+#info{left:50%;bottom:42px;transform:translateX(-50%);padding:12px 44px 12px 16px;max-width:min(420px,calc(100% - 28px));width:max-content}
+#info h2{margin:0;font-size:18px;line-height:1.3}#info p{margin:2px 0 0;font-size:14px;color:var(--soft)}
+#info button{position:absolute;right:4px;top:4px;border:0;background:none;width:40px;padding:0;font-size:20px}
+#credit{position:fixed;right:8px;bottom:6px;margin:0;font-size:12px;color:#22182a;background:#ffffffb8;padding:1px 7px;border-radius:5px;max-width:calc(100% - 16px)}
+#roads{position:fixed;inset:0;overflow:hidden;pointer-events:none}#roads span{position:absolute;left:0;top:0;white-space:nowrap;font-size:14px;font-weight:600;color:#fff;-webkit-text-stroke:3px #2b3540;paint-order:stroke fill}#roads .big{font-size:17px;font-weight:700;color:#ffe08a}
+#stick{position:fixed;left:22px;bottom:48px;width:116px;height:116px;border-radius:50%;background:#ffffff73;border:2px solid #fff;touch-action:none}
+#stick i{position:absolute;left:33px;top:33px;width:46px;height:46px;border-radius:50%;background:var(--plum);pointer-events:none}
+#load{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#cfe0ee;padding:20px}
+#load p{margin:8px 0 0}
+[hidden]{display:none!important}
+@media(max-width:760px){#panel{width:min(292px,calc(100% - 28px));max-height:62%}#credit{font-size:11px;line-height:1.35;left:8px;right:auto}#diag{margin:6px 0 0;font-size:11px;line-height:1.4;white-space:pre-line;overflow-wrap:anywhere;color:var(--soft)}#stick{bottom:58px}#perf{top:auto;right:10px;bottom:48px;width:168px;padding:0 11px 7px}#perf:not([open]){padding:0 11px}#perf b{font-size:22px}#perf .more{display:none}#info{bottom:auto;top:72px}}
+</style>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/"}}</script>
+</head><body>
+<div id="view" tabindex="0" aria-label="清大校園 3D 畫面"></div>
+<div id="roads" aria-hidden="true"></div>
+<details id="panel" class="box" open><summary><h1>清大校園 3D 試作版</h1></summary>
+  <p class="hint">這是測試版，正式版沒有改</p>
+  <div class="row" id="modes"><button id="orbit" aria-pressed="true">俯瞰旋轉</button><button id="walk" aria-pressed="false">走進校園</button></div>
+  <p class="hint" id="hint"></p>
+  <label for="find">找建築</label><input type="search" id="find" list="names" placeholder="例如：總圖書館" autocomplete="off"><datalist id="names"></datalist>
+  <span class="cap">跳到</span><div id="places"></div>
+  <label for="hour">太陽時間 <span id="hourOut"></span></label><input type="range" id="hour" min="6.5" max="17.5" step="0.25" value="15">
+  <div class="row" style="margin-top:12px"><button id="trees" aria-pressed="true">顯示樹</button><button id="walls" aria-pressed="true">牆面質地</button><button id="names2" aria-pressed="true">路名</button><button id="greet" aria-pressed="true" hidden>新年字樣</button></div>
+  <label for="level">樹的細緻程度</label><select id="level"><option value="auto">自動（守住流暢度）</option><option value="high">高（2,000 棵細緻）</option><option value="full">全部細緻（很吃顯示晶片）</option></select>
+  <div id="tierBox" hidden><label for="tier">手機省記憶體等級</label><select id="tier"><option value="auto">自動（從 0 開始）</option><option value="0">0 細緻（一般用這個）</option><option value="1">1 省一點</option><option value="2">2 更省</option><option value="3">3 最省（只有簡單建築，沒有陰影）</option></select></div>
+</details>
+<details id="perf" class="box" aria-label="流暢度"><summary><span><b id="fps">–</b> 張/秒</span></summary><div class="cap2">即時速度，最高只到螢幕更新率</div>
+  <dl class="more"><dt>三角面</dt><dd id="tris"></dd><dt>繪製次數</dt><dd id="calls"></dd><dt>畫面</dt><dd id="res"></dd><dt>載入</dt><dd id="time"></dd><dt>細緻的樹</dt><dd id="fine"></dd><dt>地面圖</dt><dd id="sharp">載入中</dd><dt>照片版建築</dt><dd id="fineB"></dd><dt>顯示晶片</dt><dd id="gpu"></dd></dl>
+  <button id="bench">測極限速度</button><p id="benchOut" aria-live="polite" hidden></p><p id="diag" hidden></p></details>
+<section id="info" class="box" aria-live="polite" hidden><h2></h2><p></p><button aria-label="關閉">×</button></section>
+<div id="stick" hidden aria-label="移動搖桿"><i></i></div>
+<p id="credit">Jimmy Fu 非官方個人試做 祝大家2027新年快樂🎊<br>地圖資料：© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> 貢獻者、國土測繪中心、內政部</p>
+<div id="load"><h1>清大校園 3D 試作版</h1><p id="msg">載入中…</p><p><button id="again" hidden>重新載入</button></p></div>
+<script type="module" src="ny/app.js?v=46ny1798701520"></script>
+</body></html>
