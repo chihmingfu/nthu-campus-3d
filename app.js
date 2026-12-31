@@ -1,5 +1,6 @@
 import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes, setWallSize } from './wall_detail.js';
 import * as THREE from 'three';
+import { makeAO, leafA } from './ao.js?v=48.1';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -9,17 +10,29 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 // 模型都在 campus.json（每行一個 base64 的 glb），由 pack_detail.py 產生。樹和路燈的位置在 instances.json。
 const MODEL = 'campus.json';
 // 霧和色調照 Blender 版：霧 = 0.92*(1-exp(-距離/6500))，色調 = AgX 加中高對比
+// 直立的牆面和窗戶不畫角落陰影：只在畫給 AO 用的圖時（曝光值暫時變成 2），把直立面的 alpha 寫成 .25 當記號
+THREE.ShaderChunk.dithering_fragment += `
+#if defined( STANDARD ) && defined( TONE_MAPPING ) && defined( OPAQUE )
+  if ( abs( toneMappingExposure ) > 1.5 ) gl_FragColor.a = mix( .25, 1., smoothstep( .3, .6, abs( dot( nonPerturbedNormal, ( viewMatrix * vec4( 0., 1., 0., 0. ) ).xyz ) ) ) );
+#endif
+`;
 THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
   gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor * mix( vec3( 1.0 ), vec3( 0.97, 1.02, 1.1 ), smoothstep( 1500.0, 7000.0, vFogDepth ) ), 0.92 * ( 1.0 - exp( - vFogDepth / 6500.0 ) ) );
 #endif`;
 THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('// v = agxLook(v, look);', 'color = pow( max( color, vec3( 0.0 ) ), vec3( 1.22 ) ) * 1.06; { float l = dot( color, vec3( .2126, .7152, .0722 ) ); color = l + ( color - l ) * 1.32; }');
+// 照片色調：只調明暗對比和一點飽和度，紅綠藍等比例縮放，所以不偏色；天空（NO_GRADE）不動。開關藏在曝光值的正負號，切換不必重編材質
+THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace(/(vec3 AgXToneMapping[\s\S]*?)color \*= toneMappingExposure;([\s\S]*?)return color;/, `$1color *= min( abs( toneMappingExposure ), 1. );$2
+  #ifndef NO_GRADE
+  if ( toneMappingExposure < 0.0 ) { float l = max( dot( color, vec3( .2126, .7152, .0722 ) ), 1e-4 ), p = pow( l, 1.0 / 2.2 ), q = p + .5 * p * ( 1.0 - p ) * ( p - .42 ); color *= pow( q / p, 2.2 ); l = dot( color, vec3( .2126, .7152, .0722 ) ); color = clamp( l + ( color - l ) * 1.06, 0.0, 1.0 ); }
+  #endif
+  return color;`);
 const $ = id => document.getElementById(id);
 const t0 = performance.now();
 const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
 /* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
    逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
-const VER = 'v48';
+const VER = 'v48.1';
 const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
   { dpr: 1.75, aa: false, sh: 1024, near: 14, min: 6, max: 30, far: 110, tiny: 480, load: 200, keep: 330, n: 10, gap: 700, wall: 512, tex: 512 },
@@ -41,7 +54,8 @@ let renderer;
 try { renderer = new THREE.WebGLRenderer({ antialias: T ? T.aa : true, powerPreference: touch ? 'default' : 'high-performance' }); }
 catch (e) { fail('這個瀏覽器沒有開啟 3D 顯示（WebGL）'); throw e; }
 renderer.setPixelRatio(Math.min(devicePixelRatio, T ? T.dpr : 2));
-renderer.toneMapping = THREE.AgXToneMapping;
+renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = -1;   // 負的 = 開照片色調
+let aoOn = !touch; const ao = makeAO(renderer, { lite: touch, samples: !T || T.aa ? 4 : 0 });   // 手機預設關，想比較可以自己開
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.shadowMap.autoUpdate = false;           // 場景不動，陰影只在需要時重算
@@ -74,7 +88,7 @@ function cloudTexture(N = 256) { const d = new Uint8Array(N * N), f = new Float3
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const X = x * k, Y = y * k, i = X | 0, j = Y | 0, e = t => t * t * (3 - 2 * t), u = e(X - i), v = e(Y - j), i2 = (i + 1) % c, j2 = (j + 1) % c; f[y * N + x] += a * ((g[j * c + i] * (1 - u) + g[j * c + i2] * u) * (1 - v) + (g[j2 * c + i] * (1 - u) + g[j2 * c + i2] * u) * v); } }
   let lo = 1e9, hi = -1e9; for (const v of f) { lo = Math.min(lo, v); hi = Math.max(hi, v); } f.forEach((v, i) => d[i] = (v - lo) / (hi - lo) * 255);
   const t = new THREE.DataTexture(d, N, N, THREE.RedFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t; }
-const oldSky = sky.material, newSky = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: { sunDir: oldSky.uniforms.sunDir, haze: oldSky.uniforms.haze, warm: oldSky.uniforms.warm, noise: { value: cloudTexture() } }, vertexShader: oldSky.vertexShader,
+const oldSky = sky.material, newSky = new THREE.ShaderMaterial({ defines: { NO_GRADE: 1 }, side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: { sunDir: oldSky.uniforms.sunDir, haze: oldSky.uniforms.haze, warm: oldSky.uniforms.warm, noise: { value: cloudTexture() } }, vertexShader: oldSky.vertexShader,
   fragmentShader: `uniform vec3 sunDir, haze; uniform float warm; uniform sampler2D noise; varying vec3 d; void main(){ vec3 v = normalize(d); float h = max(v.y, 0.), s = max(dot(v, sunDir), 0.);
     vec3 c = mix(vec3(.26, .56, 1.5), vec3(.075, .19, .6), smoothstep(0., .7, h)); c = mix(c, haze * mix(vec3(.95, 1.25, 1.85), vec3(2., 1.75, 1.5), warm), exp(-h * mix(13., 4., warm)) * .8); c = mix(c, haze * vec3(1.02, 1.12, 1.3), exp(-h * 45.) * .7);
     c += vec3(1., .82, .58) * (pow(s, 12.) * .16 + pow(s, 300.) * .5) + vec3(.5, .2, .02) * warm * pow(1. - h, 6.) * (.25 + .75 * s);
@@ -140,16 +154,16 @@ function noisy(mat, a, b, scale, leaf) {
   if (mat.name === 'asphalt') { a = [.074, .069, .059]; b = [.096, .090, .077]; } // 模型給的深淺差一倍，看起來像水漬；天光又偏藍，所以柏油稍微調暖
   mat.color.set(0xffffff);
   mat.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, { nA: { value: new THREE.Vector3(...a) }, nB: { value: new THREE.Vector3(...b) }, nS: { value: scale } });
+    Object.assign(sh.uniforms, { nA: { value: new THREE.Vector3(...a) }, nB: { value: new THREE.Vector3(...b) }, nS: { value: scale }, leafA });
     sh.vertexShader = 'varying vec3 vW;\n' + (leaf ? 'attribute float aLeaf; attribute float aTint; varying float vLeaf; varying float vTint; varying float vUp;\n' : '') + sh.vertexShader.replace('#include <project_vertex>', `vec4 nw = vec4(transformed, 1.);
       #ifdef USE_INSTANCING
         nw = instanceMatrix * nw;
       #endif
       vW = (modelMatrix * nw).xyz; ${leaf ? 'vLeaf = aLeaf; vTint = aTint; vUp = position.y * .11 + normal.y * .22;' : ''}
       #include <project_vertex>`);
-    sh.fragmentShader = 'uniform vec3 nA, nB; uniform float nS;\n' + (leaf ? 'varying float vLeaf; varying float vTint; varying float vUp; float nH;\n' : 'float nH;\n') + NOISE + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+    sh.fragmentShader = 'uniform vec3 nA, nB; uniform float nS;\n' + (leaf ? 'uniform float leafA; varying float vLeaf; varying float vTint; varying float vUp; float nH;\n' : 'float nH;\n') + NOISE + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
       { float nT = smoothstep(.28, .72, fbm(vW * nS)); ${leaf ? '' : 'nT = mix(nT, .5, smoothstep(.3, 1.2, length(fwidth(vW)) * nS)); // 遠處顆粒比一個像素還小，改用平均色，才不會閃爍\n'} vec3 c = mix(nA, nB, nT); ${leaf ? 'c = mix(c, vec3(.13, .14, .03), vTint) * vec3(1., .96, .84) * mix(.27, 1.02, smoothstep(.2, 1.05, vUp)); c = mix(vec3(.09, .065, .045), c, step(.5, vLeaf));' : ''} diffuseColor.rgb = c; ${leaf ? 'nH = n3(vW * 2.2) + .5 * n3(vW * 4.9 + 5.);' : ''} }`);
-    if (leaf) sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+    if (leaf) sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = leafA;').replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       { float w = length(fwidth(vW)) * 2.2, amp = .42 * vLeaf * (1. - smoothstep(.25, 1.1, w)); // 樹葉凹凸，遠處淡出避免閃爍
         vec3 q = -vViewPosition, sx = dFdx(q), sy = dFdy(q), R1 = cross(sy, normal), R2 = cross(normal, sx); float D = dot(sx, R1);
         vec3 gr = sign(D) * (dFdx(nH) * R1 + dFdy(nH) * R2); normal = normalize(abs(D) * normal - amp * gr); }`);
@@ -387,7 +401,7 @@ function updateShadow() {
 }
 function setTrees(on) { treesOn = on; $('trees').setAttribute('aria-pressed', on); shadowDirty = true; }
 let greet = null;   // 新年字樣
-function draw() { swapDetails(); updateTrees(benching); updateShadow(); greet?.update(camera, walking); renderer.render(scene, camera); }
+function draw() { swapDetails(); updateTrees(benching); updateShadow(); greet?.update(camera, walking); if (aoOn) ao.render(scene, camera); else renderer.render(scene, camera); }
 
 /* ---------- 個別建築的細緻版 ----------
    details.json 列出每一棟：{ file, replaces: [現有建築的 label 或 osm_id], label, height, floors, walk, clear: [[x, z, 半徑]], far }
@@ -614,6 +628,8 @@ $('orbit').onclick = () => walking && setWalk(false); $('walk').onclick = () => 
 $('hour').oninput = e => setHour(+e.target.value);
 $('trees').onclick = () => setTrees(!treesOn);
 $('walls').onclick = e => { const v = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', v); setWallDetail(v); };
+const setAO = on => { aoOn = on; $('ao').setAttribute('aria-pressed', on); if (!on) ao.free(); }, setGrade = on => { renderer.toneMappingExposure = on ? -1 : 1; $('grade').setAttribute('aria-pressed', on); };
+setAO(aoOn); $('ao').onclick = () => setAO(!aoOn); $('grade').onclick = () => setGrade(renderer.toneMappingExposure > 0);
 $('names2').onclick = e => { namesOn = !namesOn; e.currentTarget.setAttribute('aria-pressed', namesOn); };
 $('level').onchange = e => { level = e.target.value; };
 $('info').querySelector('button').onclick = () => select(null);
@@ -718,5 +734,5 @@ try {
   const around = loadAround().catch(e => console.warn('周圍道路沒有載入', e));
   download('details.json').then(b => b.text()).then(t => { JSON.parse(t).forEach(register); showCount(); });
   if (touch) { $('sharp').textContent = '手機版'; showCount(); } else groundImage('ground_cover.webp').then(t => { const old = groundMat.map; groundMat.map = t; old.dispose(); $('sharp').textContent = `${(bytes / 1e6).toFixed(0)} MB`; }).catch(e => { console.warn(e); $('sharp').textContent = '快速版'; }).finally(() => { idleLoad = !touch; showCount(); });
-  window.campus = { greet, diag, gpuMB, st, tier, release, around, showNames, roadNames, scene, floors, solids, free, pump, pending, loadAll: async () => { while (pending.length || loadingDetail) await pump(true); }, stairs, draw, floorAt, stepWalk, key, eye, details, adapt, LEVELS, fitShadow, get trees() { return trees; }, setHour, setLevel: v => level = v, stats: () => ({ ...renderer.info.render }), bench, setTrees, setWalk, focus, buildings, camera, controls, goTo, at, ground, renderer, times: () => ({ download: tDown, bytes }) };
+  window.campus = { greet, ao, setAO, setGrade, bench, diag, gpuMB, st, tier, release, around, showNames, roadNames, scene, floors, solids, free, pump, pending, loadAll: async () => { while (pending.length || loadingDetail) await pump(true); }, stairs, draw, floorAt, stepWalk, key, eye, details, adapt, LEVELS, fitShadow, get trees() { return trees; }, setHour, setLevel: v => level = v, stats: () => ({ ...renderer.info.render }), bench, setTrees, setWalk, focus, buildings, camera, controls, goTo, at, ground, renderer, times: () => ({ download: tDown, bytes }) };
 } catch (e) { fail(e); }
