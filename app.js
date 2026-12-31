@@ -1,10 +1,10 @@
 import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes, setWallSize } from './wall_detail.js';
 import * as THREE from 'three';
-import { makeAO, leafA } from './ao.js?v=48.1';
+import { makeAO, leafA } from './ao.js?v=48.2';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { makeGreet, greetImage, ON as GREET } from './greet.js';   // 新年
+import { makeGreet, greetImage, ON as GREET } from './greet.js?v=48.2';   // 新年
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // 模型都在 campus.json（每行一個 base64 的 glb），由 pack_detail.py 產生。樹和路燈的位置在 instances.json。
@@ -32,7 +32,7 @@ const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
 /* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
    逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
-const VER = 'v48.1';
+const VER = 'v48.2';
 const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
   { dpr: 1.75, aa: false, sh: 1024, near: 14, min: 6, max: 30, far: 110, tiny: 480, load: 200, keep: 330, n: 10, gap: 700, wall: 512, tex: 512 },
@@ -560,6 +560,8 @@ function goTo(target, pos) {
 }
 function focus(b) { const w = b.view; if (w) { goTo(V(w[0], w[1], w[2]), V(w[3], w[4], w[5])); return select(b); } const c = b.box.getCenter(new THREE.Vector3()), s = b.box.getSize(new THREE.Vector3()).length(); goTo(c, c.clone().add(new THREE.Vector3(-.35, .55, -.85).normalize().multiplyScalar(Math.max(110, s * 1.7)))); select(b); }
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
+// 打開網頁的第一個畫面：正門外的上空往南看整個校園（Jimmy 指定的視角）。直式畫面窄，沿同一方向退後、升高
+const opening = () => { const k = THREE.MathUtils.clamp((1.35 - innerWidth / innerHeight) / .8, 0, 1); return { t: V(343, 60, 50), p: V(766, 153, -406).add(V(105, 45, -113).multiplyScalar(k)) }; };
 const GROUPS = [ // 跳轉按鈕，依類別分組：[名稱, 看的點, 鏡頭位置]
   ['俯瞰', [['北側全景', V(330, 60, 60), V(820, 420, -760)], ['南側全景', V(250, 70, 250), V(-350, 480, 1080)], ['周圍道路', V(380, 60, 330), V(380, 2250, 1500)]]],
   ['校門', [['正門', V(674.6, 59.6, -249.4), V(681.4, 59.6, -258.4)], ['清華園門', V(389, 60, -36.4), V(383, 60.2, -36.4)], ['南門', V(-148.7, 89.6, 919.9), V(-155.6, 90.4, 926.8)]]],
@@ -722,12 +724,12 @@ try {
   if (T) for (const q of model) { diag.doing = '整理 ' + q[0]; parts[q[0]] = await parse64(q[1]); q[1] = ''; }   // 手機一次只解開一個，字串用完就放掉
   else Object.assign(parts, Object.fromEntries(await Promise.all(model.map(async ([n, b]) => [n, await parse64(b)]))));
   buildScene([parts.buildings.scene, parts.terrain.scene, parts.surfaces.scene]); buildTrees(inst, parts); groundMat.map = await fast;
-  controls.target.copy(GROUPS[0][1][0][1]); camera.position.copy(GROUPS[0][1][0][2]); controls.update(); const back = touch && st.cam && Date.now() - st.camAt < 12e4 ? st.cam : null; st.cam = null;
+  { const o = opening(); controls.target.copy(o.t); camera.position.copy(o.p); } controls.update(); const back = touch && st.cam && Date.now() - st.camAt < 12e4 ? st.cam : null; st.cam = null;
   if (back) { $('hour').value = back.hour; if (back.walk) { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(...back.q)); setWalk(true, [back.p[0], back.p[2], back.p[0] + f.x * 10, back.p[2] + f.z * 10]); } else { camera.position.set(...back.p); controls.target.set(...back.t); controls.update(); } }
   setHour(+$('hour').value);
   for (const b of buildings.filter(b => b.named).sort((a, c) => a.ex.label.localeCompare(c.ex.label, 'zh-Hant'))) addName(b.ex.label);
   if (GREET) await download('greet.webp').then(greetImage).then(t => { const box = () => { const a = $('panel').querySelector('summary').getBoundingClientRect(), b = $('perf').querySelector('summary').getBoundingClientRect(), w = innerWidth, narrow = w < 760; return narrow ? { left: 10, right: w - 10, top: a.bottom + 28 } : { left: Math.max(a.right, 306) + 24, right: (b.top < 200 && b.left > w / 2 ? b.left : w) - 24, top: 14 }; };
-    const g = GROUPS[0][1][0]; greet = makeGreet(scene, { t: g[1], p: g[2] }, t, $('greet'), box); greet.place(camera.fov, innerWidth, innerHeight); }).catch(e => console.warn('新年字樣沒有載入', e));   // 新年
+    greet = makeGreet(scene, opening, t, $('greet'), box); greet.place(camera.fov, innerWidth, innerHeight); }).catch(e => console.warn('新年字樣沒有載入', e));   // 新年
   diag.doing = '第一個畫面'; frame(performance.now());
   $('time').textContent = `${((performance.now() - t0) / 1000).toFixed(1)} 秒，${(bytes / 1e6).toFixed(1)} MB`; $('load').hidden = true;
   renderer.setAnimationLoop(frame); diag.doing = '牆面貼圖和周圍道路'; if (T && !T.wall) setWallDetail(false); else startWallDetail(); // 牆面貼圖等第一個畫面出來才下載
