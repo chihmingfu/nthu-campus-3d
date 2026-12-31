@@ -18,15 +18,15 @@ const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
 /* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
    逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
-const VER = 'v38-p2';
-const TIERS = [   // 0 是舊的手機設定，只給比較用
+const VER = 'v38-p4';
+const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
   { dpr: 1.75, aa: false, sh: 1024, near: 14, min: 6, max: 30, far: 110, tiny: 480, load: 200, keep: 330, n: 10, gap: 700, wall: 512, tex: 512 },
   { dpr: 1.35, aa: false, sh: 1024, near: 5, min: 2, max: 10, far: 70, tiny: 320, load: 140, keep: 240, n: 5, gap: 1000, wall: 256, tex: 256 },
   { dpr: 1, aa: false, sh: 0, near: 0, min: 0, max: 0, far: 30, tiny: 180, load: 0, keep: 0, n: 0, gap: 1500, wall: 0, tex: 128 }];
 const store = { get() { for (const f of [() => localStorage.getItem('campusPhone'), () => window.name]) try { const v = JSON.parse(f()); if (v?.ver) return v; } catch { /* 換下一個地方找 */ } return null; },
   set(v) { const t = JSON.stringify(v); try { localStorage.setItem('campusPhone', t); } catch { /* 不能存 */ } try { window.name = t; } catch { /* 不能存 */ } } };
-const st = (() => { if (!touch) return {}; const q = store.get(), v = q?.ver === VER ? q : { ver: VER, auto: 1, pick: null, log: [] };
+const st = (() => { if (!touch) return {}; const q = store.get(), v = q?.ver === VER ? q : { ver: VER, auto: 0, pick: null, log: [] };
   if (v.live && !v.end && Date.now() - v.at < 6e5) { v.log.push({ ...v.live, why: '整頁被關掉' }); v.auto = Math.min(3, Math.max(v.auto, (v.live.tier ?? 0) + 1)); }
   v.log = [...v.log.slice(0, 1), ...v.log.slice(1).slice(-3)]; v.live = null; return v; })();
 const asked = touch ? new URLSearchParams(location.search).get('save') : null, pinned = touch && (/^[0-3]$/.test(asked || '') ? +asked : st.pick), tier = touch ? pinned ?? st.auto : -1, T = TIERS[tier] || null;
@@ -375,16 +375,27 @@ function draw() { swapDetails(); updateTrees(benching); updateShadow(); renderer
    details.json 列出每一棟：{ file, replaces: [現有建築的 label 或 osm_id], label, height, floors, walk, clear: [[x, z, 半徑]], far }
    file 是 pack_detail.py 同樣格式的 base64 glb。近處用細緻版，遠處換回現有版；要換一棟只換它的檔案。 */
 const details = [], rails = [], solids = [];
-// 牆、柱、花圃等擋路的部分做成 0.2 公尺一格的平面圖，走動時只查表，面數多也不會變慢
-function solidGrid(geos, box, base = -1e9, block = []) { // block：details.json 裡手動指定、整塊不能進入的多邊形
-  const R = 5, x0 = box.min.x - 1, z0 = box.min.z - 1, cv = document.createElement('canvas'), W = cv.width = Math.ceil((box.max.x - x0 + 1) * R), H = cv.height = Math.ceil((box.max.z - z0 + 1) * R), c = cv.getContext('2d', { willReadFrequently: true });
-  c.fillStyle = c.strokeStyle = '#f00'; c.lineWidth = 1.5; c.beginPath();
+// 牆、柱、花圃等擋路的部分做成 0.2 公尺一格的平面圖，走動時只查表，面數多也不會變慢。
+// 平面圖由 tools/bake_grids.mjs 事先算好放在 grids.json：現場算很慢（奕園入口石碑在 iPhone 上卡住 15 秒，3D 畫面就被系統收回）。
+// 換了模型或 bbox、base、block 而忘了重算時，gridKey 會對不上，改在現場分段算
+const GR = 5, gridBox = box => { const x0 = box.min.x - 1, z0 = box.min.z - 1; return { x0, z0, W: Math.ceil((box.max.x - x0 + 1) * GR), H: Math.ceil((box.max.z - z0 + 1) * GR) }; };
+const gridKey = (d, text) => { let h = 7; const add = t => { for (let i = 0; i < t.length; i++) h = Math.imul(h, 31) + t.charCodeAt(i) | 0; }; add(text.slice(-4000) + text.length); add(JSON.stringify([d.bbox, d.base, d.block, d.steps, d.lift])); return h; };
+const gridOf = ({ x0, z0, W, H }, d) => ({ d, W, H, hit(x, z) { const i = Math.floor((x - x0) * GR), j = Math.floor((z - z0) * GR); return i >= 0 && j >= 0 && i < W && j < H && d[j * W + i] === 1; } });
+let baked = null; const bakedGrids = () => baked ||= download('grids.json').then(b => b.text()).then(JSON.parse).catch(() => ({}));
+// 每個數字是「和上一列相同／不同」交替的長度，7 位元一組
+function unpackGrid(b64, box) { const g = gridBox(box), { W, H } = g, b = atob(b64), d = new Uint8Array(W * H); let i = 0, v = 0;
+  for (let k = 0; k < b.length;) { let n = 0, s = 0, c; do { c = b.charCodeAt(k++); n |= (c & 127) << s; s += 7; } while (c & 128); if (v) d.fill(1, i, i + n); i += n; v ^= 1; }
+  for (let q = W; q < d.length; q++) d[q] ^= d[q - W]; return gridOf(g, d); }
+async function solidGrid(geos, box, base = -1e9, block = [], part = 300) { // block：details.json 裡手動指定、整塊不能進入的多邊形；part：現場算時每一段的三角形數
+  const R = GR, G = gridBox(box), { x0, z0, W, H } = G, cv = document.createElement('canvas'), c = (cv.width = W, cv.height = H, cv.getContext('2d', { willReadFrequently: true })); let n = 0;
+  c.fillStyle = c.strokeStyle = '#f00'; c.lineWidth = 1.5; c.beginPath(); const paint = () => { c.fill(); c.stroke(); c.beginPath(); n = 0; };
   for (const g of geos) { const p = g.attributes.position, I = g.index.array;
     for (let i = 0; i < I.length; i += 3) { const y = [0, 1, 2].map(k => p.getY(I[i + k])), b = Math.max(base, Math.min(...(inPit(p.getX(I[i]), p.getZ(I[i])) ? [0, 1, 2] : [0]).map(k => ground(p.getX(I[i + k]), p.getZ(I[i + k]))))); if (Math.max(...y) < b + .5 || Math.min(...y) > b + 1.8) continue;
-      for (let k = 0; k < 3; k++) c[k ? 'lineTo' : 'moveTo']((p.getX(I[i + k]) - x0) * R, (p.getZ(I[i + k]) - z0) * R); c.closePath(); } }
+      for (let k = 0; k < 3; k++) c[k ? 'lineTo' : 'moveTo']((p.getX(I[i + k]) - x0) * R, (p.getZ(I[i + k]) - z0) * R); c.closePath(); if (++n >= part) { paint(); await rest(); } } }
   for (const q of block) { q.forEach(([x, z], k) => c[k ? 'lineTo' : 'moveTo']((x - x0) * R, (z - z0) * R)); c.closePath(); }
-  c.fill(); c.stroke(); const px = c.getImageData(0, 0, W, H).data, d = new Uint8Array(W * H); for (let i = 0; i < d.length; i++) d[i] = px[i * 4 + 3] > 100 ? 1 : 0; cv.width = cv.height = 0; return { hit(x, z) { const i = Math.floor((x - x0) * R), j = Math.floor((z - z0) * R); return i >= 0 && j >= 0 && i < W && j < H && d[j * W + i] === 1; } };
+  paint(); const px = c.getImageData(0, 0, W, H).data, d = new Uint8Array(W * H); for (let i = 0; i < d.length; i++) d[i] = px[i * 4 + 3] > 100 ? 1 : 0; cv.width = cv.height = 0; return gridOf(G, d);
 }
+const rest = () => new Promise(f => setTimeout(f));   // 讓畫面先更新
 // 地板索引：把非垂直的三角形按 4 公尺格子分好，查某一點的所有高度，不必每次掃過整個網格
 class Floors {
   constructor() { this.bins = new Map(); }
@@ -421,7 +432,7 @@ const showCount = () => { $('fineB').textContent = `${details.length} / ${detail
 // 球場是一層一層鋪的，每層只差 3 到 5 公分；從高處看深度分不清，照順序往前推，才不會閃
 const LAYER = { sp_track_red: 1, sp_court_red: 1, sp_red_clay: 1, sp_track_worn: 2, sp_court_green: 2, sp_tennis_blue: 2, sp_dry_grass: 3, sp_key_pink: 3, ar_joint: 3, sp_line_white: 5 };
 async function loadDetail({ d, b, old, box, built }) { // built：手機釋放後再載入，走路用的資料還在，不必重做
-  const all = [], [[, b64]] = JSON.parse(await (await download(d.file)).text()), gltf = await parse64(b64), group = new THREE.Group(), by = new Map();
+  const all = [], text = await (await download(d.file)).text(), [[, b64]] = JSON.parse(text), gltf = await parse64(b64), group = new THREE.Group(), by = new Map();
   gltf.scene.updateMatrixWorld(true);
   gltf.scene.traverse(m => { if (m.isMesh) { const k = m.material.uuid; if (!by.has(k)) by.set(k, { mat: m.material, list: [] }); const g = worldGeometry(m, true); if (d.lift) g.translate(0, d.lift, 0); by.get(k).list.push(g); } }); // lift：鋪面和地面太貼近時整件抬高幾公分
   for (const { mat, list } of by.values()) {
@@ -436,7 +447,7 @@ async function loadDetail({ d, b, old, box, built }) { // built：手機釋放�
     if (!isStep) all.push(g); else if (d.filled) filled.add(g);
   }
   if (d.stairs && !built) stairs.push(...d.stairs);
-  if (d.solid && !built) solids.push(solidGrid(all, box, d.base, d.block));
+  if (d.solid && !built) { const key = gridKey(d, text), q = window.BAKE ? null : (await bakedGrids())[d.file]; if (q?.[0] === key) solids.push(unpackGrid(q[1], box)); else { if (!window.BAKE) console.warn('走路格子要重算：' + d.file); const g = await solidGrid(all, box, d.base, d.block, window.BAKE ? 1e9 : 300); solids.push(g); window.BAKE?.push([d.file, key, g]); } }
   group.visible = false; scene.add(group); details.push({ d, b, group, old, box, far: (d.far || 700) * (touch ? .45 : 1), always: !old.length }); lod.key = ''; swapDetails(); shadowDirty = true;
 }
 // 手機：離開夠遠的照片版整棟釋放，省記憶體；走回來會再載入。擋路和地板的資料很小，留著
@@ -609,7 +620,7 @@ function resize() { const w = innerWidth, h = innerHeight; camera.aspect = w / h
 addEventListener('resize', resize);
 function frame(now) { try { step(now); } catch (e) { note(e); if (!frame.n) console.error(e); frame.n = (frame.n || 0) + 1; } }   // 一張畫面出錯不要讓整個迴圈停掉
 function step(now) {
-  diag.beat = now; if (benching || renderer.getContext().isContextLost()) return; const dt = Math.min(.1, (now - last) / 1000); last = now;
+  if (diag.beat && !document.hidden && !diag.wasHidden) { const g = performance.now() - diag.beat; if (window.campus && g > (diag.gap || 0)) { diag.gap = g; diag.gapAt = diag.doing; } } diag.wasHidden = document.hidden; diag.beat = now; if (benching || renderer.getContext().isContextLost()) return; const dt = Math.min(.1, (now - last) / 1000); last = now;
   if (walking) stepWalk(dt);
   else {
     if (fly) { fly.t = Math.min(1, fly.t + dt / 1.6); const k = fly.t ** 2 * (3 - 2 * fly.t); controls.target.lerpVectors(fly.a, fly.b, k); camera.position.lerpVectors(fly.p, fly.q, k); if (fly.t === 1) fly = null; }
@@ -655,12 +666,12 @@ function gpuMB() {
 const lossText = q => `開啟後 ${q.s} 秒、${q.n} 棟、${q.doing}、約 ${q.mb} MB、${q.tris} 萬面${q.hidden ? '、在背景' : ''}`;
 function showDiag() {
   diag.mb = gpuMB(); const a = st.log[0], z = st.log.at(-1); $('diag').textContent = `${VER}・等級 ${tier}${pinned != null ? '（指定）' : ''}・${$('gpu').textContent}\n約 ${diag.mb} MB・${details.length} 棟・${Math.round(renderer.info.render.triangles / 1e4)} 萬面`
-    + (a ? `\n中斷 ${st.log.length} 次。第一次（等級 ${a.tier}，${a.why}）：${lossText(a)}${z !== a ? `\n最近（等級 ${z.tier}）：${lossText(z)}` : ''}` : '\n中斷 0 次') + (diag.err ? `\n錯誤：${diag.err}` : '');
+    + (a ? `\n中斷 ${st.log.length} 次。第一次（等級 ${a.tier}，${a.why}）：${lossText(a)}${z !== a ? `\n最近（等級 ${z.tier}）：${lossText(z)}` : ''}` : '\n中斷 0 次') + `\n最長停頓 ${((diag.gap || 0) / 1000).toFixed(1)} 秒（${diag.gapAt || '—'}）` + (diag.err ? `\n錯誤：${diag.err}` : '');
   if (!document.hidden) save(false);
 }
 if (touch) {
   $('diag').hidden = false; $('tierBox').hidden = false; $('tier').value = pinned != null ? pinned : 'auto';
-  $('tier').onchange = e => { st.pick = e.target.value === 'auto' ? null : +e.target.value; st.auto = 1; st.log = []; try { history.replaceState(null, '', location.pathname); } catch { /* 內嵌時不能改網址 */ } reload(); };
+  $('tier').onchange = e => { st.pick = e.target.value === 'auto' ? null : +e.target.value; st.auto = 0; st.log = []; try { history.replaceState(null, '', location.pathname); } catch { /* 內嵌時不能改網址 */ } reload(); };
   addEventListener('pagehide', () => save(true)); document.addEventListener('visibilitychange', () => window.campus && save(document.hidden)); let stall = 0;
   setInterval(() => { if (!window.campus) return save(false); if (renderer.getContext().isContextLost()) return; showDiag(); stall = !diag.off && !document.hidden && !benching && performance.now() - diag.beat > 4000 ? stall + 1 : 0; if (stall > 1) { stall = 0; note('畫面停住超過 4 秒'); renderer.setAnimationLoop(null); renderer.setAnimationLoop(frame); } }, 2000);
 }
@@ -682,5 +693,5 @@ try {
   const around = loadAround().catch(e => console.warn('周圍道路沒有載入', e));
   download('details.json').then(b => b.text()).then(t => { JSON.parse(t).forEach(register); showCount(); });
   if (touch) { $('sharp').textContent = '手機版'; showCount(); } else groundImage('ground_cover.webp').then(t => { const old = groundMat.map; groundMat.map = t; old.dispose(); $('sharp').textContent = `${(bytes / 1e6).toFixed(0)} MB`; }).catch(e => { console.warn(e); $('sharp').textContent = '快速版'; }).finally(() => { idleLoad = !touch; showCount(); });
-  window.campus = { diag, gpuMB, st, tier, release, around, showNames, roadNames, scene, floors, free, pump, pending, loadAll: async () => { while (pending.length || loadingDetail) await pump(true); }, stairs, draw, floorAt, stepWalk, key, eye, details, adapt, LEVELS, fitShadow, get trees() { return trees; }, setHour, setLevel: v => level = v, stats: () => ({ ...renderer.info.render }), bench, setTrees, setWalk, focus, buildings, camera, controls, goTo, at, ground, renderer, times: () => ({ download: tDown, bytes }) };
+  window.campus = { diag, gpuMB, st, tier, release, around, showNames, roadNames, scene, floors, solids, free, pump, pending, loadAll: async () => { while (pending.length || loadingDetail) await pump(true); }, stairs, draw, floorAt, stepWalk, key, eye, details, adapt, LEVELS, fitShadow, get trees() { return trees; }, setHour, setLevel: v => level = v, stats: () => ({ ...renderer.info.render }), bench, setTrees, setWalk, focus, buildings, camera, controls, goTo, at, ground, renderer, times: () => ({ download: tDown, bytes }) };
 } catch (e) { fail(e); }

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-Hant" data-v="38p2"><head><meta charset="utf-8">
+<html lang="zh-Hant" data-v="38p4"><head><meta charset="utf-8">
 <title>清大校園 3D 試作版</title>
 <meta name="description" content="國立清華大學校本部的 3D 校園地圖，非官方的個人試作。">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -29,6 +29,7 @@ select{width:100%;height:40px;border:1px solid var(--line);border-radius:8px;bac
 #perf{right:14px;top:14px;padding:10px 14px;font-size:13px;width:216px;font-variant-numeric:tabular-nums}
 #perf b{font-size:30px;line-height:1.1;font-weight:700}#perf dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:1px 10px;margin:6px 0 8px}#perf dt{color:var(--soft)}#perf dd{margin:0;text-align:right;overflow-wrap:anywhere}
 .cap2{font-size:13px;color:var(--soft);line-height:1.35}#bench{width:100%}#benchOut{margin:6px 0 0}
+#perf summary{min-height:44px}#perf:not([open]){width:auto;padding:0 12px}#perf:not([open]) b{font-size:17px}
 #info{left:50%;bottom:42px;transform:translateX(-50%);padding:12px 44px 12px 16px;max-width:min(420px,calc(100% - 28px));width:max-content}
 #info h2{margin:0;font-size:18px;line-height:1.3}#info p{margin:2px 0 0;font-size:14px;color:var(--soft)}
 #info button{position:absolute;right:4px;top:4px;border:0;background:none;width:40px;padding:0;font-size:20px}
@@ -39,9 +40,9 @@ select{width:100%;height:40px;border:1px solid var(--line);border-radius:8px;bac
 #load{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#cfe0ee;padding:20px}
 #load p{margin:8px 0 0}
 [hidden]{display:none!important}
-@media(max-width:760px){#panel{width:min(292px,calc(100% - 28px));max-height:62%}#credit{font-size:11px;line-height:1.35;left:8px;right:auto}#diag{margin:6px 0 0;font-size:11px;line-height:1.4;white-space:pre-line;overflow-wrap:anywhere;color:var(--soft)}#stick{bottom:58px}#perf{top:auto;right:10px;bottom:48px;width:168px;padding:7px 11px}#perf b{font-size:22px}#perf .more{display:none}#info{bottom:auto;top:72px}}
+@media(max-width:760px){#panel{width:min(292px,calc(100% - 28px));max-height:62%}#credit{font-size:11px;line-height:1.35;left:8px;right:auto}#diag{margin:6px 0 0;font-size:11px;line-height:1.4;white-space:pre-line;overflow-wrap:anywhere;color:var(--soft)}#stick{bottom:58px}#perf{top:auto;right:10px;bottom:48px;width:168px;padding:0 11px 7px}#perf:not([open]){padding:0 11px}#perf b{font-size:22px}#perf .more{display:none}#info{bottom:auto;top:72px}}
 </style>
-<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/","./wall_detail.js":"./wall_detail.js?v=38p2"}}</script>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/","./wall_detail.js":"./wall_detail.js?v=38p4"}}</script>
 </head><body>
 <div id="view" tabindex="0" aria-label="清大校園 3D 畫面"></div>
 <div id="roads" aria-hidden="true"></div>
@@ -53,14 +54,14 @@ select{width:100%;height:40px;border:1px solid var(--line);border-radius:8px;bac
   <label for="hour">太陽時間 <span id="hourOut"></span></label><input type="range" id="hour" min="6.5" max="17.5" step="0.25" value="15">
   <div class="row" style="margin-top:12px"><button id="trees" aria-pressed="true">顯示樹</button><button id="walls" aria-pressed="true">牆面質地</button><button id="names2" aria-pressed="true">路名</button></div>
   <label for="level">樹的細緻程度</label><select id="level"><option value="auto">自動（守住流暢度）</option><option value="high">高（2,000 棵細緻）</option><option value="full">全部細緻（很吃顯示晶片）</option></select>
-  <div id="tierBox" hidden><label for="tier">手機省記憶體等級</label><select id="tier"><option value="auto">自動（從 1 開始）</option><option value="1">1 一般</option><option value="2">2 更省</option><option value="3">3 最省（只有簡單建築，沒有陰影）</option><option value="0">0 舊設定（比較用）</option></select></div>
+  <div id="tierBox" hidden><label for="tier">手機省記憶體等級</label><select id="tier"><option value="auto">自動（從 0 開始）</option><option value="0">0 細緻（一般用這個）</option><option value="1">1 省一點</option><option value="2">2 更省</option><option value="3">3 最省（只有簡單建築，沒有陰影）</option></select></div>
 </details>
-<section id="perf" class="box" aria-label="流暢度"><b id="fps">–</b> 張/秒<div class="cap2">即時速度，最高只到螢幕更新率</div>
+<details id="perf" class="box" aria-label="流暢度"><summary><span><b id="fps">–</b> 張/秒</span></summary><div class="cap2">即時速度，最高只到螢幕更新率</div>
   <dl class="more"><dt>三角面</dt><dd id="tris"></dd><dt>繪製次數</dt><dd id="calls"></dd><dt>畫面</dt><dd id="res"></dd><dt>載入</dt><dd id="time"></dd><dt>細緻的樹</dt><dd id="fine"></dd><dt>地面圖</dt><dd id="sharp">載入中</dd><dt>照片版建築</dt><dd id="fineB"></dd><dt>顯示晶片</dt><dd id="gpu"></dd></dl>
-  <button id="bench">測極限速度</button><p id="benchOut" aria-live="polite" hidden></p><p id="diag" hidden></p></section>
+  <button id="bench">測極限速度</button><p id="benchOut" aria-live="polite" hidden></p><p id="diag" hidden></p></details>
 <section id="info" class="box" aria-live="polite" hidden><h2></h2><p></p><button aria-label="關閉">×</button></section>
 <div id="stick" hidden aria-label="移動搖桿"><i></i></div>
 <p id="credit">非官方的個人試作。地圖資料：© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> 貢獻者、國土測繪中心、內政部</p>
 <div id="load"><h1>清大校園 3D 試作版</h1><p id="msg">載入中…</p><p><button id="again" hidden>重新載入</button></p></div>
-<script type="module" src="app.js?v=38p2"></script>
+<script type="module" src="app.js?v=38p4"></script>
 </body></html>
