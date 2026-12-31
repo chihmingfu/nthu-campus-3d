@@ -372,7 +372,11 @@ function updateShadow() {
   renderer.setRenderTarget(tiny); renderer.render(scene, camera); renderer.setRenderTarget(null); for (const m of hide) m.visible = true; for (const m of sh) m.visible = false;
 }
 function setTrees(on) { treesOn = on; $('trees').setAttribute('aria-pressed', on); shadowDirty = true; }
-function draw() {
+const FT = []; let lastF = 0;
+function draw() {   // 記下最後幾格：和上一格隔多久／這一格的指令花多久
+  const a = performance.now(); drawT(); if (O.sync) { const gl = renderer.getContext(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); } const b = performance.now(); FT.push(`${Math.round(a - (lastF || a))}/${Math.round(b - a)}`); lastF = a; if (FT.length > 10) FT.shift(); window.TEST.frames = FT;
+}
+function drawT() {
   if (!fresh.length || O.normal) return draw0();
   const names = fresh.splice(0).join('、'), I = renderer.info, gl = renderer.getContext(); step('第一次繪製 ' + names); draw0(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
   step((gl.isContextLost() ? '繪製時中斷 ' : '繪製完成 ') + names.split('（')[0] + ` 程式 ${I.programs.length} 貼圖 ${I.memory.textures} 網格 ${I.memory.geometries}`);
@@ -402,7 +406,7 @@ class Floors {
   at(x, z) { const out = []; for (const v of this.bins.get(Math.floor(x / 4) * 100003 + Math.floor(z / 4)) || []) { const D = (v[5] - v[8]) * (v[0] - v[6]) + (v[6] - v[3]) * (v[2] - v[8]), a = ((v[5] - v[8]) * (x - v[6]) + (v[6] - v[3]) * (z - v[8])) / D, b = ((v[8] - v[2]) * (x - v[6]) + (v[0] - v[6]) * (z - v[8])) / D, c = 1 - a - b; if (a >= -1e-6 && b >= -1e-6 && c >= -1e-6) out.push(a * v[1] + b * v[4] + c * v[7]); } return out; }
 }
 const floors = new Floors(), waters = new Floors(), filled = new Floors(); // filled：底下是實心的斜坡和台階，不能從下面走進去
-function showBase(b, on) { for (const p of b.parts || []) { const ix = p.mesh.geometry.index; p.keep ||= ix.array.slice(p.start, p.end); if (on) ix.array.set(p.keep, p.start); else ix.array.fill(0, p.start, p.end); ix.addUpdateRange(p.start, p.end - p.start); ix.needsUpdate = true; } }
+function showBase(b, on) { if (O.noIx) return; if (b.parts?.length) step(`改寫索引 ${b.id} ${b.parts.reduce((n, p) => n + p.end - p.start, 0)}`); for (const p of b.parts || []) { const ix = p.mesh.geometry.index; p.keep ||= ix.array.slice(p.start, p.end); if (on) ix.array.set(p.keep, p.start); else ix.array.fill(0, p.start, p.end); ix.addUpdateRange(p.start, p.end - p.start); ix.needsUpdate = true; } }
 // 樓梯：details.json 的 stairs 是 [起點 x, z, 終點 x, z, 半寬]，這條帶子裡一律可走，高度取模型表面；後面再加兩個數字就是兩端的高度（沒有模型表面的短接道）
 const stairs = [], onStairs = (x, z, list = stairs, more = 0) => list.some(([a, b, c, d, w]) => { const l = Math.hypot(c - a, d - b), u = (c - a) / l, v = (d - b) / l, f = (x - a) * u + (z - b) * v, s = (z - b) * u - (x - a) * v; return f > -more && f < l + more && Math.abs(s) < w + more; });
 // 先登記每一棟（名稱、範圍、說明），模型檔等走近，或等主畫面都好了再下載
@@ -446,7 +450,7 @@ async function loadDetail({ d, b, old, box, built }) { // built：手機釋放�
   }
   if (d.stairs && !built) stairs.push(...d.stairs);
   if (d.solid && !built && !O.noGrid && (step('走路格子 ' + d.label), 1)) solids.push(solidGrid(all, box, d.base, d.block));
-  step('加入場景 ' + d.label); fresh.push(d.label + '（' + [...by.values()].map(q => q.mat.name).join(' ') + '）'); group.visible = false; scene.add(group); details.push({ d, b, group, old, box, far: (d.far || 700) * (touch ? .45 : 1), always: !old.length }); lod.key = ''; swapDetails(); shadowDirty = true;
+  { let kb = 0; group.traverse(m => { if (m.isMesh) { for (const a of Object.values(m.geometry.attributes)) kb += a.array.byteLength / 1024; kb += (m.geometry.index?.array.byteLength || 0) / 1024; } }); step(`加入場景 ${d.label} ${Math.round(kb)}KB`); } fresh.push(d.label + '（' + [...by.values()].map(q => q.mat.name).join(' ') + '）'); group.visible = false; scene.add(group); details.push({ d, b, group, old, box, far: (d.far || 700) * (touch ? .45 : 1), always: !old.length }); lod.key = ''; swapDetails(); shadowDirty = true;
 }
 // 手機：離開夠遠的照片版整棟釋放，省記憶體；走回來會再載入。擋路和地板的資料很小，留著
 const KEEP = T ? T.keep : 1e9;
@@ -659,6 +663,7 @@ function showDiag() {
     + (a ? `\n中斷 ${st.log.length} 次。第一次（等級 ${a.tier}，${a.why}）：${lossText(a)}${z !== a ? `\n最近（等級 ${z.tier}）：${lossText(z)}` : ''}` : '\n中斷 0 次') + (diag.err ? `\n錯誤：${diag.err}` : '');
   if (!document.hidden) save(false);
 }
+if (O.noTrees) treesOn = false;
 if (window.TEST.quick) { treesOn = false; renderer.setPixelRatio(.2); }
 const HOLD = window.TEST.quick ? 1500 : O.none ? 40000 : O.normal ? 20000 : 9000; let checked = false;
 setInterval(() => { if (!window.campus) return; window.TEST.count(details.length); const gl = renderer.getContext(); if (gl.isContextLost()) return;
