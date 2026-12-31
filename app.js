@@ -1,11 +1,11 @@
 import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes, setWallSize } from './wall_detail.js';
 import * as THREE from 'three';
-import { makeAO, leafA } from './ao.js?v=58';
-import { makeLake, splitLake, wetGround } from './lake.js?v=58';   // 成功湖的水面
+import { makeAO, leafA } from './ao.js?v=60';
+import { makeLake, splitLake, wetGround } from './lake.js?v=60';   // 成功湖的水面
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { makeGreet, greetImage, ON as GREET } from './greet.js?v=58';   // 新年
+import { makeGreet, greetImage, ON as GREET } from './greet.js?v=60';   // 新年
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // 模型都在 campus.json（每行一個 base64 的 glb），由 pack_detail.py 產生。樹和路燈的位置在 instances.json。
@@ -33,7 +33,7 @@ const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
 /* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
    逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
-const VER = 'v58';
+const VER = 'v60';
 const WALK = false;   // 「走進校園」暫時停用（按鈕反灰）；改成 true 就全部恢復
 const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
@@ -153,7 +153,7 @@ float n3(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix
 float fbm(vec3 p){ return (n3(p) + .5*n3(p*2.03+7.) + .25*n3(p*4.1+3.)) / 1.75; }
 `;
 function noisy(mat, a, b, scale, leaf) {
-  if (mat.name === 'asphalt') { a = [.074, .069, .059]; b = [.096, .090, .077]; } // 模型給的深淺差一倍，看起來像水漬；天光又偏藍，所以柏油稍微調暖
+  if (/^(pave_walk_lot_)?asphalt$/.test(mat.name)) { a = [.074, .069, .059]; b = [.096, .090, .077]; } // 模型給的深淺差一倍，看起來像水漬；天光又偏藍，所以柏油稍微調暖
   mat.color.set(0xffffff);
   mat.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, { nA: { value: new THREE.Vector3(...a) }, nB: { value: new THREE.Vector3(...b) }, nS: { value: scale }, leafA });
@@ -468,7 +468,7 @@ function pump(all) {
 }
 const showCount = () => { $('fineB').textContent = `${details.length} / ${details.length + pending.length + (loadingDetail ? 1 : 0)}，共下載 ${(bytes / 1e6).toFixed(0)} MB`; };
 // 球場是一層一層鋪的，每層只差 3 到 5 公分；從高處看深度分不清，照順序往前推，才不會閃
-const LAYER = { sp_track_red: 1, sp_court_red: 1, sp_red_clay: 1, sp_track_worn: 2, sp_court_green: 2, sp_tennis_blue: 2, sp_dry_grass: 3, sp_key_pink: 3, ar_joint: 3, sp_line_white: 5 };
+const LAYER = { sp_track_red: 1, sp_court_red: 1, sp_red_clay: 1, sp_track_worn: 2, sp_court_green: 2, sp_tennis_blue: 2, sp_dry_grass: 3, sp_key_pink: 3, ar_joint: 3, road_mark_white: 3, sp_line_white: 5 };
 async function loadDetail({ d, b, old, box, built }) { // built：手機釋放後再載入，走路用的資料還在，不必重做
   const all = [], text = await (await download(d.file)).text(), [[, b64]] = JSON.parse(text), gltf = await parse64(b64), group = new THREE.Group(), by = new Map();
   gltf.scene.updateMatrixWorld(true);
