@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-Hant" data-v="49.2"><head><meta charset="utf-8">
+<html lang="zh-Hant" data-v="51"><head><meta charset="utf-8">
 <title>清大校園 3D 試作版</title>
 <meta name="description" content="國立清華大學校本部的 3D 校園地圖，非官方的個人試作。">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -44,7 +44,7 @@ select{width:100%;height:40px;border:1px solid var(--line);border-radius:8px;bac
 /* 手機（直式、橫式）：標題和「收起」固定在面板最上面，只有下面的內容滑動；面板最高半個畫面。電腦版不套用 */
 @media (pointer:coarse) and (max-width:760px),(pointer:coarse) and (max-height:500px){#panel{max-height:50%;padding:0 16px 14px;overscroll-behavior:contain;scroll-padding-top:52px}#panel>summary{position:sticky;top:0;z-index:1;margin:0 -16px;padding:14px 16px 0;background:#fff;border-radius:10px 10px 0 0}#panel[open]>summary{padding-bottom:8px;box-shadow:0 1px 0 var(--line)}}
 </style>
-<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/","./wall_detail.js":"./wall_detail.js?v=49.2"}}</script>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js","three/addons/":"./lib/addons/","./wall_detail.js":"./wall_detail.js?v=51"}}</script>
 </head><body>
 <div id="view" tabindex="0" aria-label="清大校園 3D 畫面"></div>
 <div id="roads" aria-hidden="true"></div>
@@ -65,5 +65,5 @@ select{width:100%;height:40px;border:1px solid var(--line);border-radius:8px;bac
 <div id="stick" hidden aria-label="移動搖桿"><i></i></div>
 <p id="credit">Jimmy Fu 非官方個人試做 祝大家2027新年快樂🎊<br>地圖資料：© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> 貢獻者、國土測繪中心、內政部</p>
 <div id="load"><h1>清大校園 3D 試作版</h1><p id="msg">載入中…</p><p><button id="again" hidden>重新載入</button></p></div>
-<script type="module" src="app.js?v=49.2"></script>
+<script type="module" src="app.js?v=51"></script>
 </body></html>
