@@ -18,7 +18,7 @@ const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
 /* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
    逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
-const VER = 'v43';
+const VER = 'v44';
 const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
   { dpr: 1.75, aa: false, sh: 1024, near: 14, min: 6, max: 30, far: 110, tiny: 480, load: 200, keep: 330, n: 10, gap: 700, wall: 512, tex: 512 },
@@ -432,6 +432,7 @@ function register(d) {
   if (old.length) Object.assign(b.ex, { height: d.height ?? b.ex.height, landmark: true, guessed: d.guessed, photos: d.photos });
   else if (!d.ground) { buildings.push(b); const o = document.createElement('option'); o.value = d.label; $('names').append(o); }
   for (const [x, z, r] of d.clear || []) for (let i = 0; i < trees.n; i++) if (Math.hypot(trees.P[i * 3] - x, trees.P[i * 3 + 2] - z) < r) trees.M.fill(0, i * 16, i * 16 + 15);
+  if (d.view) b.view = d.view; // 很長的東西（圍牆）指定找建築時看哪裡
   pending.push({ d, b, old, box: new THREE.Box3(V(v[0], v[1], v[2]), V(v[3], v[4], v[5])), tries: 0 }); lod.key = '';
 }
 // 一次下載一棟，最近的優先。手機只在走近時下載；電腦在地面圖好了以後，把其餘的也在背景補齊
@@ -537,7 +538,7 @@ function goTo(target, pos) {
   if (matchMedia('(prefers-reduced-motion:reduce)').matches) { controls.target.copy(target); camera.position.copy(pos); return; }
   fly = { t: 0, a: controls.target.clone(), b: target, p: camera.position.clone(), q: pos };
 }
-function focus(b) { const c = b.box.getCenter(new THREE.Vector3()), s = b.box.getSize(new THREE.Vector3()).length(); goTo(c, c.clone().add(new THREE.Vector3(-.35, .55, -.85).normalize().multiplyScalar(Math.max(110, s * 1.7)))); select(b); }
+function focus(b) { const w = b.view; if (w) { goTo(V(w[0], w[1], w[2]), V(w[3], w[4], w[5])); return select(b); } const c = b.box.getCenter(new THREE.Vector3()), s = b.box.getSize(new THREE.Vector3()).length(); goTo(c, c.clone().add(new THREE.Vector3(-.35, .55, -.85).normalize().multiplyScalar(Math.max(110, s * 1.7)))); select(b); }
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const GROUPS = [ // 跳轉按鈕，依類別分組：[名稱, 看的點, 鏡頭位置]
   ['俯瞰', [['北側全景', V(330, 60, 60), V(820, 420, -760)], ['南側全景', V(250, 70, 250), V(-350, 480, 1080)], ['周圍道路', V(380, 60, 330), V(380, 2250, 1500)]]],
