@@ -9,7 +9,7 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 const MODEL = 'campus.json';
 // 霧和色調照 Blender 版：霧 = 0.92*(1-exp(-距離/6500))，色調 = AgX 加中高對比
 THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
-  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, 0.92 * ( 1.0 - exp( - vFogDepth / 6500.0 ) ) );
+  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor * mix( vec3( 1.0 ), vec3( 0.97, 1.02, 1.1 ), smoothstep( 1500.0, 7000.0, vFogDepth ) ), 0.92 * ( 1.0 - exp( - vFogDepth / 6500.0 ) ) );
 #endif`;
 THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('// v = agxLook(v, look);', 'color = pow( max( color, vec3( 0.0 ) ), vec3( 1.22 ) ) * 1.06; { float l = dot( color, vec3( .2126, .7152, .0722 ) ); color = l + ( color - l ) * 1.32; }');
 const $ = id => document.getElementById(id);
@@ -18,7 +18,7 @@ const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
 /* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
    逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
-const VER = 'v38-p4';
+const VER = 'v38-p5';
 const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
   { dpr: 1.75, aa: false, sh: 1024, near: 14, min: 6, max: 30, far: 110, tiny: 480, load: 200, keep: 330, n: 10, gap: 700, wall: 512, tex: 512 },
@@ -67,6 +67,22 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), new THREE.Shader
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     }` }));
+// 看得到的天空另外畫：上深下亮的藍，加幾片柔和的白雲。sky 原本的材質只留給環境光用，建築和地面的顏色才不會變
+function cloudTexture(N = 256) { const d = new Uint8Array(N * N), f = new Float32Array(N * N); let seed = 11; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let c = 4, a = 1; c <= 128; c *= 2, a *= .56) { const g = Float32Array.from({ length: c * c }, rnd), k = c / N;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const X = x * k, Y = y * k, i = X | 0, j = Y | 0, e = t => t * t * (3 - 2 * t), u = e(X - i), v = e(Y - j), i2 = (i + 1) % c, j2 = (j + 1) % c; f[y * N + x] += a * ((g[j * c + i] * (1 - u) + g[j * c + i2] * u) * (1 - v) + (g[j2 * c + i] * (1 - u) + g[j2 * c + i2] * u) * v); } }
+  let lo = 1e9, hi = -1e9; for (const v of f) { lo = Math.min(lo, v); hi = Math.max(hi, v); } f.forEach((v, i) => d[i] = (v - lo) / (hi - lo) * 255);
+  const t = new THREE.DataTexture(d, N, N, THREE.RedFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t; }
+const oldSky = sky.material, newSky = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: { sunDir: oldSky.uniforms.sunDir, haze: oldSky.uniforms.haze, warm: oldSky.uniforms.warm, noise: { value: cloudTexture() } }, vertexShader: oldSky.vertexShader,
+  fragmentShader: `uniform vec3 sunDir, haze; uniform float warm; uniform sampler2D noise; varying vec3 d; void main(){ vec3 v = normalize(d); float h = max(v.y, 0.), s = max(dot(v, sunDir), 0.);
+    vec3 c = mix(vec3(.26, .56, 1.5), vec3(.075, .19, .6), smoothstep(0., .7, h)); c = mix(c, haze * mix(vec3(.95, 1.25, 1.85), vec3(2., 1.75, 1.5), warm), exp(-h * mix(13., 4., warm)) * .8); c = mix(c, haze * vec3(1.02, 1.12, 1.3), exp(-h * 45.) * .7);
+    c += vec3(1., .82, .58) * (pow(s, 12.) * .16 + pow(s, 300.) * .5) + vec3(.5, .2, .02) * warm * pow(1. - h, 6.) * (.25 + .75 * s);
+    vec2 p = v.xz / (h + .16); float n = texture2D(noise, p * .11 + .13).r * .62 + texture2D(noise, p.yx * .31 + .4).r * .38, k = smoothstep(.5, .8, n) * smoothstep(.02, .2, h);
+    c = mix(c, mix(vec3(.75, .9, 1.2), vec3(2.3, 2.34, 2.4), k) * mix(vec3(1.), vec3(1., .82, .66), warm), k * .82);
+    if (v.y < 0.) c = mix(c, vec3(.13, .16, .14), smoothstep(0., .25, -v.y)); gl_FragColor = vec4(c, 1.);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    }` });
 sky.scale.setScalar(9000); sky.renderOrder = -10; sky.frustumCulled = false; scene.add(sky);
 scene.fog = new THREE.FogExp2(HAZE.getHex(), .0001); scene.fog.color.copy(HAZE);
 let pmrem = new THREE.PMREMGenerator(renderer), envScene = new THREE.Scene();
@@ -78,12 +94,12 @@ function setHour(h) {
   const up = Math.max(sunDir.y, 0), low = Math.min(1, up / .5);
   sun.color.setRGB(1, .62 + .28 * low, .36 + .42 * low);
   sun.intensity = 5.2 * Math.min(1, .25 + up * 1.6);
-  sky.material.uniforms.sunDir.value.copy(sunDir); sky.material.uniforms.warm.value = 1 - low;
-  scene.fog.color.copy(HAZE).lerp(new THREE.Color(.72, .56, .44), (1 - low) * .7); sky.material.uniforms.haze.value.copy(scene.fog.color);
-  const Z = sky.material.uniforms.zenith.value, z0 = Z.clone(); Z.setRGB(.36, .72, 1.25); // 環境光用較淡的藍，陰影才不會太藍
-  scene.remove(sky); envScene.add(sky);
+  oldSky.uniforms.sunDir.value.copy(sunDir); oldSky.uniforms.warm.value = 1 - low;
+  scene.fog.color.copy(HAZE).lerp(new THREE.Color(.72, .56, .44), (1 - low) * .7); oldSky.uniforms.haze.value.copy(scene.fog.color);
+  const Z = oldSky.uniforms.zenith.value, z0 = Z.clone(); Z.setRGB(.36, .72, 1.25); // 環境光用較淡的藍，陰影才不會太藍
+  scene.remove(sky); envScene.add(sky); sky.material = oldSky;
   const old = envRT; envRT = pmrem.fromScene(envScene, 0, 1, 20000); old?.dispose();
-  envScene.remove(sky); scene.add(sky); Z.copy(z0);
+  envScene.remove(sky); scene.add(sky); sky.material = newSky; Z.copy(z0);
   scene.environment = envRT.texture; scene.environmentIntensity = .72;
   for (const m of waterMats) { m.envMap = envRT.texture; m.envMapIntensity = 1; }
   const hh = Math.floor(h), mm = Math.round((h - hh) * 60);
