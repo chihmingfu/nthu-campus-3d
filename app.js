@@ -1,11 +1,11 @@
 import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes, setWallSize } from './wall_detail.js';
 import * as THREE from 'three';
-import { makeAO, leafA } from './ao.js?v=60';
-import { makeLake, splitLake, wetGround } from './lake.js?v=60';   // 成功湖的水面
+import { makeAO, leafA } from './ao.js?v=60c';
+import { makeLake, splitLake, wetGround } from './lake.js?v=60c';   // 成功湖的水面
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { makeGreet, greetImage, ON as GREET } from './greet.js?v=60';   // 新年
+import { makeGreet, greetImage, ON as GREET } from './greet.js?v=60c';   // 新年
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // 模型都在 campus.json（每行一個 base64 的 glb），由 pack_detail.py 產生。樹和路燈的位置在 instances.json。
@@ -33,7 +33,7 @@ const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
 /* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
    逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
-const VER = 'v60';
+const VER = 'v60c';
 const WALK = false;   // 「走進校園」暫時停用（按鈕反灰）；改成 true 就全部恢復
 const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
