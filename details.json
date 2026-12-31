@@ -4364,25 +4364,6 @@
 "filled": true
 },
 {
-"file": "lm_lakeshore.json",
-"label": "成功湖岸",
-"replaces": [],
-"height": 5.0,
-"walk": true,
-"photos": "",
-"guessed": "",
-"bbox": [
-431.0,
-56.2,
--2.0,
-683.0,
-61.2,
-221.0
-],
-"solid": false,
-"ground": true
-},
-{
 "file": "lm_lot_police.json",
 "label": "駐警隊南停車場",
 "replaces": [],
@@ -4520,5 +4501,24 @@
 "pave_walk_lot_asphalt"
 ],
 "filled": true
+},
+{
+"file": "lm_lakeshore.json",
+"label": "成功湖岸",
+"replaces": [],
+"height": 5.0,
+"walk": true,
+"photos": "",
+"guessed": "",
+"bbox": [
+431.0,
+56.2,
+-2.0,
+683.0,
+61.2,
+221.0
+],
+"solid": false,
+"ground": true
 }
 ]
