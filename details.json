@@ -36,25 +36,6 @@
 "solid": false
 },
 {
-"file": "lm_lakeshore.json",
-"label": "成功湖岸",
-"replaces": [],
-"height": 5.0,
-"walk": true,
-"photos": "",
-"guessed": "",
-"ground": true,
-"bbox": [
-431.0,
-56.2,
--2.0,
-683.0,
-61.2,
-221.0
-],
-"solid": false
-},
-{
 "file": "lm_ermen_court.json",
 "label": "清華園門前停車場",
 "replaces": [],
@@ -4194,5 +4175,48 @@
 "^sh_(tyre|bike|metal)",
 300
 ]
+},
+{
+"file": "lm_lake_terrace.json",
+"label": "湖畔平台",
+"replaces": [],
+"height": 2.2,
+"walk": true,
+"photos": "照片 188；範圍照 2024 空照圖",
+"guessed": "高度、階數、欄杆尺寸是推定",
+"bbox": [
+452.1,
+56.6,
+4.3,
+506.6,
+58.8,
+42.2
+],
+"solid": true,
+"steps": [
+"pave_walk_wood_deck",
+"pave_walk_washed_pale_stone",
+"pave_walk_terrace_grid"
+],
+"filled": true
+},
+{
+"file": "lm_lakeshore.json",
+"label": "成功湖岸",
+"replaces": [],
+"height": 5.0,
+"walk": true,
+"photos": "",
+"guessed": "",
+"bbox": [
+431.0,
+56.2,
+-2.0,
+683.0,
+61.2,
+221.0
+],
+"solid": false,
+"ground": true
 }
 ]

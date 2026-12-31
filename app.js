@@ -1,11 +1,11 @@
 import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes, setWallSize } from './wall_detail.js';
 import * as THREE from 'three';
-import { makeAO, leafA } from './ao.js?v=57';
-import { makeLake, splitLake, wetGround } from './lake.js?v=57';   // 成功湖的水面
+import { makeAO, leafA } from './ao.js?v=58';
+import { makeLake, splitLake, wetGround } from './lake.js?v=58';   // 成功湖的水面
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { makeGreet, greetImage, ON as GREET } from './greet.js?v=57';   // 新年
+import { makeGreet, greetImage, ON as GREET } from './greet.js?v=58';   // 新年
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // 模型都在 campus.json（每行一個 base64 的 glb），由 pack_detail.py 產生。樹和路燈的位置在 instances.json。
@@ -33,7 +33,7 @@ const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
 /* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
    逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
-const VER = 'v57';
+const VER = 'v58';
 const WALK = false;   // 「走進校園」暫時停用（按鈕反灰）；改成 true 就全部恢復
 const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
@@ -477,7 +477,7 @@ async function loadDetail({ d, b, old, box, built }) { // built：手機釋放�
     const isStep = !!d.steps && d.steps.includes(mat.name); // steps：可以走上去的台階材質，不當障礙物
     const g = mergeGeometries(list), n = blenderOnly(mat); if (n?.noise_color_a) noisy(mat, n.noise_color_a, n.noise_color_b, n.noise_scale_per_m); if (mat.map) mat.map.anisotropy = touch ? 4 : 16;
     wallDetail(mat); mat.side = mat.shadowSide = THREE.DoubleSide; const k = d.file.startsWith('lm_') && LAYER[mat.name]; if (k) Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -k, polygonOffsetUnits: -k * 2 });
-    const net = /^sp_net/.test(mat.name), m = new THREE.Mesh(g, d.ground ? groundMat : mat); const clear = d.file === 'lm_ermen.json' && mat.name === 'gate_glass'; if (clear) { mat.color.setRGB(.13, .33, .14); Object.assign(mat, { transparent: true, opacity: .48, depthWrite: false, side: THREE.FrontSide, envMapIntensity: 2 }); } /* 清華園門的玻璃：淡綠、看得到後面 */ m.castShadow = !net && !clear; m.receiveShadow = true; if (net) mat.depthWrite = false; /* 圍網看得過去，也不投下整片影子 */ m.userData.b = b; group.add(m); m.updateMatrixWorld(); if (!d.ground) picks.push(m);
+    const net = /^sp_net/.test(mat.name), m = new THREE.Mesh(g, d.ground || mat.name === 'road_verge' ? groundMat : mat); const clear = d.file === 'lm_ermen.json' && mat.name === 'gate_glass'; if (clear) { mat.color.setRGB(.13, .33, .14); Object.assign(mat, { transparent: true, opacity: .48, depthWrite: false, side: THREE.FrontSide, envMapIntensity: 2 }); } /* 清華園門的玻璃：淡綠、看得到後面 */ m.castShadow = !net && !clear; m.receiveShadow = true; if (net) mat.depthWrite = false; /* 圍網看得過去，也不投下整片影子 */ m.userData.b = b; group.add(m); m.updateMatrixWorld(); if (!d.ground) picks.push(m);
     if (!old.length) b.geos.push(g);
     if (built) continue;
     if (d.walk && d.solid) { if (d.steps ? isStep : !/hedge|ixora|leaf/.test(mat.name)) floors.add(g); } else if (d.walk) { floors.add(g); if (!d.ground) rails.push(m); }

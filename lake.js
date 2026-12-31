@@ -29,7 +29,7 @@ export function wetGround(m) {
   const prev = m.onBeforeCompile; m.onBeforeCompile = (s, r) => { prev.call(m, s, r);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWet;').replace('#include <project_vertex>', '#include <project_vertex>\nvWet = ( modelMatrix * vec4( transformed, 1. ) ).xyz;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWet;').replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-  if ( vWet.x > ${LAKE.x0 - 4}. && vWet.x < ${LAKE.x1 + 4}. && vWet.z > ${LAKE.z0 - 4}. && vWet.z < ${LAKE.z1 + 4}. ) { float n = sin( vWet.x * 1.7 + sin( vWet.z * 1.1 ) * 2. ) * sin( vWet.z * 1.9 + 1. ), w = 1. - smoothstep( .1, .42 + .1 * n, vWet.y - ${LAKE.y} ); diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( .4, .35, .28 ) + vec3( .006, .005, .002 ), w * .85 ); roughnessFactor = mix( roughnessFactor, .55, w ); }`); };
+  if ( vWet.x > ${LAKE.x0 - 4}. && vWet.x < ${LAKE.x1 + 4}. && vWet.z > ${LAKE.z0 - 4}. && vWet.z < ${LAKE.z1 + 4}. ) { float n = sin( vWet.x * 1.7 + sin( vWet.z * 1.1 ) * 2. ) * sin( vWet.z * 1.9 + 1. ), w = 1. - smoothstep( .1, .42 + .1 * n, vWet.y - ${LAKE.y} ); diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( .52, .46, .37 ) + vec3( .01, .008, .004 ), w * .85 ); roughnessFactor = mix( roughnessFactor, .55, w ); }`); };
   const key = m.customProgramCacheKey?.() ?? ''; m.customProgramCacheKey = () => key + '|wet';
 }
 export function makeLake({ renderer, scene, geo, ripple, ground, touch, sky }) {
