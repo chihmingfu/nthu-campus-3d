@@ -33,7 +33,7 @@ const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
 /* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
    逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
-const VER = 'v61';
+const VER = 'v61.1';
 const WALK = false;   // 「走進校園」暫時停用（按鈕反灰）；改成 true 就全部恢復
 const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
@@ -308,6 +308,7 @@ function buildScene(scenes) {
     }
     picks.push(mesh);
   }
+  if (!WALK) return;   // 走路停用時不必畫遮罩（在開頭要好幾秒）
   maskTris.road.push(...maskTris.path);
   for (const g of maskTris.road) floors.add(g); for (const g of maskTris.water) waters.add(g);
   // 俯視遮罩（1 公尺一格）：走動時擋住建築和水，測試樹也避開這些地方
@@ -497,7 +498,7 @@ function release() {
   for (let i = details.length; i--;) {
     const q = details[i]; if (!own(q) || !over.has(q) && q.box.distanceToPoint(camera.position) < KEEP) continue;
     if (q.group.visible) { q.group.visible = false; q.old.forEach(b => showBase(b, true)); }
-    q.group.traverse(m => { if (!m.isMesh) return; const k = picks.indexOf(m); if (k >= 0) picks.splice(k, 1); m.geometry.dispose(); for (const t of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap']) m.material[t]?.dispose(); m.material.dispose(); });
+    q.group.traverse(m => { if (!m.isMesh) return; const k = picks.indexOf(m); if (k >= 0) picks.splice(k, 1); m.geometry.dispose(); if (m.material === groundMat) return; /* 地面的材質是共用的，放掉會讓整片地面變黑 */ for (const t of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap']) m.material[t]?.dispose(); m.material.dispose(); });
     if (!q.old.length) q.b.geos.length = 0; scene.remove(q.group); details.splice(i, 1); pending.push({ d: q.d, b: q.b, old: q.old, box: q.box, tries: 0, built: true }); shadowDirty = true;
   }
 }
