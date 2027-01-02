@@ -1,4 +1,4 @@
-/* 遠看用的建築（貼圖版）：直立的牆和平頂用一整面的圖，由 tools/lod_bake.mjs 從完整模型拍出來；盒子包不住的部分（斜屋頂、鋼架、前庭）由 lod_extra.mjs 直接取面。模型改過要重跑。
+/* 遠看用的建築（貼圖版）：直立的牆和平頂用一整面的圖，由 tools/lod_bake.mjs 從完整模型拍出來；盒子包不住的部分（斜屋頂、鋼架、前庭）由 lod_extra.mjs 直接取面，再用 unstack.py 把和盒子同一平面的退開，才不會閃。模型改過要重跑。
    有完整模型的建築只有兩種樣子：比 FAR.at 近是完整模型，其他時候是貼圖版，兩種不會同時出現。?far=公尺 改切換距離 */
 import * as THREE from 'three';
 const ask = new URLSearchParams(location.search).get('far');
