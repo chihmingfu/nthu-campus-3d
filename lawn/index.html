@@ -32,7 +32,8 @@ select{width:100%;height:40px;border:1px solid var(--line);border-radius:8px;bac
 #perf summary{min-height:44px}#perf:not([open]){width:auto;padding:0 12px}#perf:not([open]) b{font-size:17px}
 #info{left:50%;bottom:42px;transform:translateX(-50%);padding:12px 44px 12px 16px;max-width:min(420px,calc(100% - 28px));width:max-content}
 #info h2{margin:0;font-size:18px;line-height:1.3}#info p{margin:2px 0 0;font-size:14px;color:var(--soft)}
-#info button{position:absolute;right:4px;top:4px;border:0;background:none;width:40px;padding:0;font-size:20px}
+#info p{color:var(--ink);line-height:1.6;margin-top:4px}#src,#note{font-size:12.5px;line-height:1.5;color:var(--soft);margin-top:6px}#src a{color:var(--plum)}#noteB{margin-top:8px;padding:0 10px;min-height:0;height:30px;font-size:12.5px}#noteB[aria-expanded=true]{border-color:var(--plum)}#info{max-height:45vh;overflow:auto}
+#info .x{position:absolute;right:4px;top:4px;border:0;background:none;width:40px;padding:0;font-size:20px}
 #credit{position:fixed;right:8px;bottom:6px;margin:0;font-size:12px;color:#22182a;background:#ffffffb8;padding:1px 7px;border-radius:5px;max-width:calc(100% - 16px)}
 #roads{position:fixed;inset:0;overflow:hidden;pointer-events:none}#roads span{position:absolute;left:0;top:0;white-space:nowrap;font-size:14px;font-weight:600;color:#fff;-webkit-text-stroke:3px #2b3540;paint-order:stroke fill}#roads .big{font-size:17px;font-weight:700;color:#ffe08a}
 #stick{position:fixed;left:22px;bottom:48px;width:116px;height:116px;border-radius:50%;background:#ffffff73;border:2px solid #fff;touch-action:none}
@@ -40,7 +41,7 @@ select{width:100%;height:40px;border:1px solid var(--line);border-radius:8px;bac
 #load{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#cfe0ee;padding:20px}
 #load p{margin:8px 0 0}
 [hidden]{display:none!important}
-@media(max-width:760px){#panel{width:min(292px,calc(100% - 28px));max-height:62%}#credit{font-size:11px;line-height:1.35;left:8px;right:auto}#diag{margin:6px 0 0;font-size:11px;line-height:1.4;white-space:pre-line;overflow-wrap:anywhere;color:var(--soft)}#stick{bottom:58px}#perf{top:auto;right:10px;bottom:48px;width:168px;padding:0 11px 7px}#perf:not([open]){padding:0 11px}#perf b{font-size:22px}#perf .more{display:none}#info{bottom:auto;top:72px}}
+@media(max-width:760px){#noteB{height:40px;padding:0 14px}#panel{width:min(292px,calc(100% - 28px));max-height:62%}#credit{font-size:11px;line-height:1.35;left:8px;right:auto}#diag{margin:6px 0 0;font-size:11px;line-height:1.4;white-space:pre-line;overflow-wrap:anywhere;color:var(--soft)}#stick{bottom:58px}#perf{top:auto;right:10px;bottom:48px;width:168px;padding:0 11px 7px}#perf:not([open]){padding:0 11px}#perf b{font-size:22px}#perf .more{display:none}#info{bottom:auto;top:72px}}
 /* 手機（直式、橫式）：標題和「收起」固定在面板最上面，只有下面的內容滑動；面板最高半個畫面。電腦版不套用 */
 @media (pointer:coarse) and (max-width:760px),(pointer:coarse) and (max-height:500px){#panel{max-height:50%;padding:0 16px 14px;overscroll-behavior:contain;scroll-padding-top:52px}#panel>summary{position:sticky;top:0;z-index:1;margin:0 -16px;padding:14px 16px 0;background:#fff;border-radius:10px 10px 0 0}#panel[open]>summary{padding-bottom:8px;box-shadow:0 1px 0 var(--line)}}
 </style>
@@ -61,10 +62,9 @@ select{width:100%;height:40px;border:1px solid var(--line);border-radius:8px;bac
 <details id="perf" class="box" aria-label="流暢度"><summary><span><b id="fps">–</b> 張/秒</span></summary><div class="cap2">即時速度，最高只到螢幕更新率</div>
   <dl class="more"><dt>三角面</dt><dd id="tris"></dd><dt>繪製次數</dt><dd id="calls"></dd><dt>畫面</dt><dd id="res"></dd><dt>載入</dt><dd id="time"></dd><dt>細緻的樹</dt><dd id="fine"></dd><dt>地面圖</dt><dd id="sharp">載入中</dd><dt>照片版建築</dt><dd id="fineB"></dd><dt>顯示晶片</dt><dd id="gpu"></dd></dl>
   <button id="bench">測極限速度</button><p id="benchOut" aria-live="polite" hidden></p><p id="diag" hidden></p></details>
-<section id="info" class="box" aria-live="polite" hidden><h2></h2><p></p><button aria-label="關閉">×</button></section>
+<section id="info" class="box" aria-live="polite" hidden><h2></h2><p></p><div id="src" hidden></div><button id="noteB" aria-expanded="false" aria-controls="note" hidden>建模說明</button><div id="note" hidden></div><button class="x" aria-label="關閉">×</button></section>
 <div id="stick" hidden aria-label="移動搖桿"><i></i></div>
 <p id="credit">Jimmy Fu 非官方個人試做 祝大家2027新年快樂🎊<br>地圖資料：© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> 貢獻者、國土測繪中心、內政部</p>
 <div id="load"><h1>清大校園 3D 試作版</h1><p id="msg">載入中…</p><p><button id="again" hidden>重新載入</button></p></div>
-<script type="module" src="./lawn/app.js?v=64b"></script>
-
+<script type="module" src="./lawn/app.js?v=64c"></script>
 </body></html>

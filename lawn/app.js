@@ -6,7 +6,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { makeGreet, greetImage, ON as GREET } from '../greet.js?v=62';   // 新年
-import { CLOTH, finer, wave, makeBirds, tick as lawnTick, still } from './lawn.js?v=64b';   // 飄動的國旗、鴿子
+import { CLOTH, finer, wave, makeBirds, tick as lawnTick, still } from './lawn.js?v=64c';   // 飄動的國旗、鴿子
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // 模型都在 campus.json（每行一個 base64 的 glb），由 pack_detail.py 產生。樹和路燈的位置在 instances.json。
@@ -477,6 +477,7 @@ function register(d) {
   if (old.length) Object.assign(b.ex, { height: d.height ?? b.ex.height, landmark: true, guessed: d.guessed, photos: d.photos });
   else if (!d.ground) { buildings.push(b); addName(d.label); }
   for (const [x, z, r] of d.clear || []) for (let i = 0; i < trees.n; i++) if (Math.hypot(trees.P[i * 3] - x, trees.P[i * 3 + 2] - z) < r) trees.M.fill(0, i * 16, i * 16 + 15);
+  b.file ||= d.file.slice(0, -5);
   if (d.view) b.view = d.view; // 很長的東西（圍牆）指定找建築時看哪裡
   pending.push({ d, b, old, box: new THREE.Box3(V(v[0], v[1], v[2]), V(v[3], v[4], v[5])), tries: 0 }); lod.key = '';
 }
@@ -597,13 +598,21 @@ function showNames() {
 /* ---------- 點建築 ---------- */
 const ray = new THREE.Raycaster(), hi = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0xb01cb6, transparent: true, opacity: .42, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide }));
 hi.visible = false; scene.add(hi);
+// 學校的正式介紹：intros.json 是 { 檔名: [正式名稱, 介紹, [[來源, 網址]…]] }，由 tools/pack_intros.py 產生；只有名稱的就只顯示名稱
+let intros = {}, chosen = null;
 function select(b) {
+  chosen = b;
   hi.visible = !!b; $('info').hidden = !b; if (!b) return;
   if (b.geos.length) { hi.geometry.dispose(); hi.geometry = mergeGeometries(b.geos); } else hi.visible = false;
-  const h = parseFloat(b.ex.height), f = parseInt(b.ex.floors);
-  $('info').querySelector('h2').textContent = b.named ? b.ex.label : '沒有名稱的建築';
-  $('info').querySelector('p').textContent = [h ? `高約 ${h.toFixed(1)} 公尺` : '', f ? `${f} 層` : '', STATUS[b.ex.status], b.ex.landmark ? b.ex.photos ? '依照片製作' + (b.ex.guessed ? `。推測的部分：${b.ex.guessed}` : '') : b.ex.guessed || '推測' : b.ex.facade_source === '推測' ? '外牆是推測的' : '外牆照照片'].filter(Boolean).join('，');
+  const h = parseFloat(b.ex.height), f = parseInt(b.ex.floors), box = $('info'), q = intros[b.file] || [];
+  box.querySelector('h2').textContent = b.named ? q[0] || b.ex.label : '沒有名稱的建築';
+  const p = box.querySelector('p'); p.textContent = q[1] || ''; p.hidden = !q[1];
+  const src = $('src'); src.hidden = !q[2]?.length; src.replaceChildren('資料來源：', ...(q[2] || []).flatMap(([t, u], i) => { const a = document.createElement('a'); a.textContent = t; a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; return i ? ['、', a] : [a]; }));
+  $('note').textContent = [h ? `高約 ${h.toFixed(1)} 公尺` : '', f ? `${f} 層` : '', STATUS[b.ex.status], b.ex.landmark ? b.ex.photos ? '依照片製作' + (b.ex.guessed ? `。推測的部分：${b.ex.guessed}` : '') : b.ex.guessed || '推測' : b.ex.facade_source === '推測' ? '外牆是推測的' : '外牆照照片'].filter(Boolean).join('，');
+  $('noteB').hidden = false; showNote(false); box.scrollTop = 0;
 }
+// 建模時的說明（哪裡是推測的）收在按鈕後面，每次點新的建築都先收起來
+const showNote = on => { $('note').hidden = !on; $('noteB').setAttribute('aria-expanded', on); };
 function pick(e) {
   const r = renderer.domElement.getBoundingClientRect();
   ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), camera);
@@ -700,8 +709,8 @@ const setRefl = on => { lake?.set(on); $('refl').setAttribute('aria-pressed', on
 $('moving').onclick = () => setMoving(!moving);
 $('names2').onclick = e => { namesOn = !namesOn; e.currentTarget.setAttribute('aria-pressed', namesOn); };
 $('level').onchange = e => { level = e.target.value; };
-$('info').querySelector('button').onclick = () => select(null);
-$('find').onchange = e => { const q = e.target.value.trim(); if (!q) return; const b = buildings.find(b => b.named && b.ex.label === q) || buildings.find(b => b.named && b.ex.label.includes(q)); if (b) focus(b); else { select(null); $('info').hidden = false; $('info').querySelector('h2').textContent = '找不到這棟建築'; $('info').querySelector('p').textContent = `沒有名稱含「${q}」的建築，試試簡短一點的字。`; } };
+$('info').querySelector('.x').onclick = () => select(null); $('noteB').onclick = () => showNote($('note').hidden);
+$('find').onchange = e => { const q = e.target.value.trim(); if (!q) return; const name = b => intros[b.file]?.[0] || '', b = buildings.find(b => b.named && (b.ex.label === q || name(b) === q)) || buildings.find(b => b.named && (b.ex.label.includes(q) || name(b).includes(q))); if (b) focus(b); else { select(null); $('info').hidden = false; $('info').querySelector('h2').textContent = '找不到這棟建築'; $('src').hidden = $('noteB').hidden = $('note').hidden = true; $('info').querySelector('p').hidden = false; $('info').querySelector('p').textContent = `沒有名稱含「${q}」的建築，試試簡短一點的字。`; } };
 
 /* ---------- 流暢度 ---------- */
 let benching = false;
@@ -803,6 +812,7 @@ try {
   diag.doing = '第一個畫面'; frame(performance.now());
   $('time').textContent = `${((performance.now() - t0) / 1000).toFixed(1)} 秒，${(bytes / 1e6).toFixed(1)} MB`; $('load').hidden = true;
   renderer.setAnimationLoop(frame); diag.doing = '牆面貼圖和周圍道路'; if (T && !T.wall) setWallDetail(false); else startWallDetail(); // 牆面貼圖等第一個畫面出來才下載
+  download('lawn/intros.json').then(b => b.text()).then(t => { intros = JSON.parse(t); if (chosen) select(chosen); }).catch(e => console.warn('建築介紹沒有載入', e));
   setMoving(LOAD.moving); loadBenches().catch(e => console.warn('長椅沒有載入', e));
   const around = loadAround().catch(e => console.warn('周圍道路沒有載入', e));
   list ??= getList(); list.then(L => { L.forEach(register); showCount(); });
