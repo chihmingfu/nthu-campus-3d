@@ -11,4 +11,6 @@
 
 - 地圖資料：© [OpenStreetMap](https://www.openstreetmap.org/copyright) 貢獻者（ODbL）、國土測繪中心、內政部。
 - 部分地面與牆面材質：[Poly Haven](https://polyhaven.com/)（CC0）。
+- 樹的形狀和樹葉圖：[EZ-Tree](https://github.com/dgreenheck/ez-tree)（MIT，授權文字在 `LICENSE-EZ-Tree.txt`）。
+- 鴿子模型：OpenGameArt 的 mujtaba-io（CC0）。
 - 3D 顯示：[three.js](https://threejs.org/)（MIT，授權文字在 `lib/LICENSE.txt`）。

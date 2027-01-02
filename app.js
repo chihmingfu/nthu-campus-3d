@@ -1,11 +1,13 @@
 import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes, setWallSize } from './wall_detail.js';
 import * as THREE from 'three';
-import { makeAO, leafA } from './ao.js?v=62';
-import { makeLake, splitLake, wetGround } from './lake.js?v=62';   // 成功湖的水面
+import { makeAO, leafA } from './ao.js?v=64';
+import { makeLake, splitLake, wetGround } from './lake.js?v=64';   // 成功湖的水面
+import { loadNewTrees, thinOutside, ISLAND } from './trees.js?v=64';   // 較自然的樹
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { makeGreet, greetImage, ON as GREET } from './greet.js?v=62';   // 新年
+import { makeGreet, greetImage, ON as GREET } from './greet.js?v=64';   // 新年
+import { CLOTH, finer, wave, makeBirds, tick as lawnTick, still } from './lawn.js?v=64';   // 飄動的國旗、鴿子
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // 模型都在 campus.json（每行一個 base64 的 glb），由 pack_detail.py 產生。樹和路燈的位置在 instances.json。
@@ -33,13 +35,17 @@ const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
 /* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
    逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
-const VER = 'v62';
+const VER = 'v64';
 const WALK = false, NEEDWALK = WALK || !!window.BAKE || !!window.TESTWALK;   // 「走進校園」暫時停用（按鈕反灰）；改成 true 就全部恢復
 const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
   { dpr: 1.75, aa: false, sh: 1024, near: 14, min: 6, max: 30, far: 110, tiny: 480, load: 200, keep: 330, n: 10, gap: 700, wall: 512, tex: 512 },
   { dpr: 1.35, aa: false, sh: 1024, near: 5, min: 2, max: 10, far: 70, tiny: 320, load: 140, keep: 240, n: 5, gap: 1000, wall: 256, tex: 256 },
   { dpr: 1, aa: false, sh: 0, near: 0, min: 0, max: 0, far: 30, tiny: 180, load: 0, keep: 0, n: 0, gap: 1500, wall: 0, tex: 128 }];
+// 手機和電腦同一份程式，差別都寫在這裡（手機的畫質等級在上面的 TIERS）。手機沿用 v61 的載入方式，實機上確認過；要試新的，一項一項改成和電腦一樣。
+const LOAD = touch ? { one: true, early: false, tint: false, calmShadow: false, hallFirst: false, moving: false } : { one: false, early: true, tint: true, calmShadow: true, hallFirst: true, moving: true };
+const BIRDS = 8;   // 大草皮上空的鴿子數，手機和電腦一樣
+// one：一次只下載並放進一棟，中間照等級的 gap 休息；early：地面圖和建築清單和主檔一起下載；tint：簡單版方塊用各棟自己的顏色；calmShadow：連續載入時少重算陰影；hallFirst：大禮堂和成功湖先載入，其他照畫面上的大小（關掉就是最近的先）；moving：「動態效果」一開始開不開
 const store = { get() { for (const f of [() => localStorage.getItem('campusPhone'), () => window.name]) try { const v = JSON.parse(f()); if (v?.ver) return v; } catch { /* 換下一個地方找 */ } return null; },
   set(v) { const t = JSON.stringify(v); try { localStorage.setItem('campusPhone', t); } catch { /* 不能存 */ } try { window.name = t; } catch { /* 不能存 */ } } };
 const st = (() => { if (!touch) return {}; const q = store.get(), v = q?.ver === VER ? q : { ver: VER, auto: 0, pick: null, log: [] };
@@ -290,7 +296,7 @@ function buildScene(scenes) {
     if (m.isInstancedMesh) { const c = m.clone(); m.matrixWorld.decompose(c.position, c.quaternion, c.scale); c.castShadow = c.receiveShadow = true; scene.add(c); return; }
     const g = worldGeometry(m, true);
     if (ex.cat === 'terrain' && ex.label === 'terrain') return buildTerrain(g);
-    maskTris[ex.cat]?.push(g); if (ex.cat === 'building') { tintBlock(g, ex, mat.name); mat.vertexColors = true; }
+    maskTris[ex.cat]?.push(g); if (LOAD.tint && ex.cat === 'building') { tintBlock(g, ex, mat.name); mat.vertexColors = true; }
     const key = ex.cat + mat.uuid; if (!groups.has(key)) groups.set(key, { cat: ex.cat, mat, list: [] });
     groups.get(key).list.push({ g, ex });
   }); }
@@ -363,16 +369,19 @@ function batch(geo, mat, max) {
   g.setAttribute('aTint', new THREE.InstancedBufferAttribute(new Float32Array(max), 1).setUsage(THREE.DynamicDrawUsage));
   const m = new THREE.InstancedMesh(g, mat, max); m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; m.receiveShadow = true; m.count = 0; scene.add(m); return m;
 }
+let NT = null;   // 較自然的樹（trees.js）。下載失敗時退回 campus.json 裡原本的樹
+const slot = i => trees.kind[i] % 5, fine = i => trees.kind[i] < 5 || !!NT;
 function buildTrees(inst, parts) {
+  const plain = inst.trees.length; if (NT) inst.trees.push(...ISLAND);   // 小島的樹排在最後面
   const n = inst.trees.length, M = new Float32Array(n * 16), P = new Float32Array(n * 3), tint = new Float32Array(n), kind = new Uint8Array(n), o = new THREE.Object3D(), per = [0, 0, 0, 0, 0], camp = [0, 0, 0, 0, 0];
   inst.trees.forEach(([x, y, z, r, s, k, t], i) => { o.position.set(x, y, z); o.rotation.y = r; o.scale.setScalar(s); o.updateMatrix(); o.matrix.toArray(M, i * 16); P.set([x, y + 5, z], i * 3); tint[i] = t; kind[i] = k; per[k % 5]++; if (k < 5) camp[k]++; });
-  trees = { n, M, P, tint, kind, near: [], mid: [], far: [], tiny: [], shMid: [], shFar: [], cand: new Uint32Array(n), dist: new Float32Array(n) };
+  trees = { n, M, P, tint, kind, plain, near: [], mid: [], far: [], tiny: [], shMid: [], shFar: [], cand: new Uint32Array(n), dist: new Float32Array(n) };
   for (let k = 0; k < 5; k++) {
-    const G = [`tree_${k}`, `tree_${k + 5}`, `far_${k + 5}`].map(q => treeGeo(parts[q])), b = blenderOnly(G[1].userData.leaf);
-    const mat = noisy(new THREE.MeshStandardMaterial({ roughness: .85, side: THREE.DoubleSide }), b.noise_color_a, b.noise_color_b, b.noise_scale_per_m, true);
-    trees.near.push(batch(G[0], mat, camp[k])); trees.mid.push(batch(G[1], mat, per[k])); trees.far.push(batch(G[2], mat, per[k])); const mini = tier > 0 ? miniTree(G[2]) : null; if (mini) trees.tiny.push(batch(mini, mat, per[k]));
-    const sm = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
-    for (const [a, g] of [[trees.shMid, mini ? G[2] : G[1]], [trees.shFar, mini || G[2]]]) { const m = batch(g, sm, per[k]); m.castShadow = true; m.receiveShadow = false; m.visible = false; a.push(m); }
+    const G = [`tree_${k}`, `tree_${k + 5}`, `far_${k + 5}`].map(q => treeGeo(parts[q])), b = blenderOnly(G[1].userData.leaf), N = NT?.kinds[k], most = Math.max(1, per[k]);
+    const plainMat = noisy(new THREE.MeshStandardMaterial({ roughness: .85, side: THREE.DoubleSide }), b.noise_color_a, b.noise_color_b, b.noise_scale_per_m, true), mat = N ? NT.mat : plainMat, mini = tier > 0 ? miniTree(G[2]) : null;
+    trees.near.push(batch(N ? N.near : G[0], mat, N ? most : camp[k])); trees.mid.push(batch(N ? N.mid : G[1], mat, most)); trees.far.push(batch(N ? N.far : G[2], mat, most)); if (mini) trees.tiny.push(batch(mini, plainMat, most));   // 手機很遠的樹只剩一小團，沿用原本的
+    const sm = N ? NT.shadow : new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
+    for (const [a, g] of N ? [[trees.shMid, tier > 0 ? N.far : N.mid], [trees.shFar, N.far]] : [[trees.shMid, mini ? G[2] : G[1]], [trees.shFar, mini || G[2]]]) { const m = batch(g, sm, most); m.castShadow = true; m.receiveShadow = false; m.visible = false; a.push(m); }
   }
   o.scale.setScalar(1); parts.lamp.scene.updateMatrixWorld(true);
   parts.lamp.scene.traverse(m => { if (!m.isMesh) return; const im = new THREE.InstancedMesh(worldGeometry(m), m.material, inst.lamps.length); inst.lamps.forEach(([x, y, z, r, s], i) => { o.position.set(x, y, z); o.rotation.y = r; o.scale.setScalar(s); o.updateMatrix(); im.setMatrixAt(i, o.matrix); }); im.castShadow = im.receiveShadow = true; im.computeBoundingSphere(); scene.add(im); });
@@ -393,28 +402,37 @@ function updateTrees(force) {
       const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2]; let ok = true;
       for (let k = 0; k < 5 && ok; k++) { const q = pl[k], N = q.normal; ok = N.x * x + N.y * y + N.z * z + q.constant > -16; } if (!ok) continue;
       const d = Math.hypot(x - X, y - Y, z - Z);
-      if (kind[i] < 5 && (level === 'full' || d < 600)) { cand[nc++] = i; dist[i] = d; } else put(d > tinyD ? trees.tiny[kind[i] % 5] : d > far ? trees.far[kind[i] % 5] : trees.mid[kind[i] % 5], i);
+      if (fine(i) && (level === 'full' || d < 600)) { cand[nc++] = i; dist[i] = d; } else put((d > tinyD ? trees.tiny : d > far ? trees.far : trees.mid)[slot(i)], i);
     }
     const cs = nc > near ? cand.subarray(0, nc).sort((a, b) => dist[a] - dist[b]) : cand;
-    for (let q = 0; q < nc; q++) { const i = cs[q]; put(q < near ? trees.near[kind[i]] : dist[i] > tinyD ? trees.tiny[kind[i]] : dist[i] > far ? trees.far[kind[i]] : trees.mid[kind[i]], i); }
+    for (let q = 0; q < nc; q++) { const i = cs[q]; put((q < near ? trees.near : dist[i] > tinyD ? trees.tiny : dist[i] > far ? trees.far : trees.mid)[slot(i)], i); }
   }
   all.forEach(done);
 }
 // 陰影只在太陽或視角範圍改變時重算。這時才放入所有樹，不管是否在畫面內
 const tiny = new THREE.WebGLRenderTarget(1, 1); let shadowAt = -1e9;
-let shadowLate = false; const shadowSoon = () => { if (loading()) shadowLate = true; else shadowDirty = true; };   // 載入途中最多每 0.9 秒重算一次陰影，不必每放一棟就算
+let shadowLate = false; const shadowSoon = () => { if (LOAD.calmShadow && loading()) shadowLate = true; else shadowDirty = true; };   // 載入途中最多每 0.9 秒重算一次陰影，不必每放一棟就算
 function updateShadow() {
   if (shadowLate && (!loading() || performance.now() - shadowAt > 900)) { shadowLate = false; shadowDirty = true; }
   if (!shadowDirty || T && !T.sh) return; const t = performance.now(); if (touch && t - shadowAt < 1200) return; shadowAt = t; shadowDirty = false; shadowN++;   // 手機：陰影重算很重，連續載入建築時最多 1.2 秒一次
   const sh = trees ? [...trees.shMid, ...trees.shFar] : []; for (const m of sh) m.count = 0;
-  if (treesOn && trees) { const { P, kind } = trees, r = sf.r * 1.5 + 30, R = r * r; for (let i = 0; i < trees.n; i++) { const x = P[i * 3] - sf.c.x, z = P[i * 3 + 2] - sf.c.z; if (x * x + z * z < R * 1.6) put((sf.r > (touch ? 250 : 600) ? trees.shFar : trees.shMid)[kind[i] % 5], i); } }
+  if (treesOn && trees) { const { P, kind } = trees, r = sf.r * 1.5 + 30, R = r * r; for (let i = 0; i < trees.n; i++) { const x = P[i * 3] - sf.c.x, z = P[i * 3 + 2] - sf.c.z; if (x * x + z * z < R * 1.6) put((sf.r > (touch ? 250 : 600) ? trees.shFar : trees.shMid)[slot(i)], i); } }
   sh.forEach(done); renderer.shadowMap.needsUpdate = true; const hide = touch && trees ? [...trees.near, ...trees.mid, ...trees.far, ...trees.tiny].filter(m => m.visible) : []; for (const m of hide) m.visible = false;   // 這次只要陰影，手機不必連樹再畫一遍
   renderer.setRenderTarget(tiny); renderer.render(scene, camera); renderer.setRenderTarget(null); for (const m of hide) m.visible = true; for (const m of sh) m.visible = false;
 }
 function setTrees(on) { treesOn = on; $('trees').setAttribute('aria-pressed', on); shadowDirty = true; }
 let greet = null;   // 新年字樣
+/* 會動的東西（國旗、鴿子，之後的行人和車）：全部由「動態效果」一個開關管。關掉時不畫、不更新；沒開過就不下載。
+   要加新的，在 MOVERS 加一項：[名稱, async () => ({ mesh, update(秒, camera) })]，mesh 可以是整個 Group。固定不動的東西（長椅）不放這裡。 */
+const MOVERS = [['鴿子', async () => makeBirds(JSON.parse(await (await download('birds.json')).text()), BIRDS)]];
+const movers = []; let moving = false, moversAsked = false; const cloths = [];
+const flagState = () => { still(!moving); for (const m of cloths) m.receiveShadow = !moving; };   // 旗子會動、陰影不會動，飄的時候旗面不接影子才不會有固定的黑塊
+function setMoving(on) {
+  moving = on; $('moving').setAttribute('aria-pressed', on); flagState(); for (const q of movers) q.mesh.visible = on;
+  if (on && !moversAsked) { moversAsked = true; for (const [name, make] of MOVERS) make().then(q => { q.name = name; q.mesh.visible = moving; scene.add(q.mesh); movers.push(q); }).catch(e => console.warn(name + '沒有載入', e)); }
+}
 let shadowN = 0, lookOnly = false;
-function draw() { swapDetails(); updateTrees(benching); updateShadow(); greet?.update(camera, walking); if (lake && !lookOnly) { camera.updateMatrixWorld(); lake.reflect(camera, trees ? [...trees.near, ...trees.mid, ...trees.far, ...trees.tiny, ...(greet?.mesh ? [greet.mesh] : [])] : [], details, treesOn, `${sun.castShadow ? 0 : details.length}|${shadowN}|${treesOn}|${renderer.toneMappingExposure}`); } if (aoOn) ao.render(scene, camera); else renderer.render(scene, camera); }
+function draw() { swapDetails(); updateTrees(benching); updateShadow(); greet?.update(camera, walking); if (lake && !lookOnly) { camera.updateMatrixWorld(); lake.reflect(camera, trees ? [...trees.near, ...trees.mid, ...trees.far, ...trees.tiny, ...(greet?.mesh ? [greet.mesh] : []), ...movers.map(q => q.mesh)] : [], details, treesOn, `${LOAD.calmShadow && sun.castShadow ? 0 : details.length}|${shadowN}|${treesOn}|${renderer.toneMappingExposure}`); } if (aoOn) ao.render(scene, camera); else renderer.render(scene, camera); }
 
 /* ---------- 個別建築的細緻版 ----------
    details.json 列出每一棟：{ file, replaces: [現有建築的 label 或 osm_id], label, height, floors, walk, clear: [[x, z, 半徑]], far }
@@ -462,7 +480,8 @@ function register(d) {
   if (old.length && !b.named) { b.named = true; b.ex.label = d.label; addName(d.label); }   // 原本沒有名稱的方塊換成有名稱的模型
   if (old.length) Object.assign(b.ex, { height: d.height ?? b.ex.height, landmark: true, guessed: d.guessed, photos: d.photos });
   else if (!d.ground) { buildings.push(b); addName(d.label); }
-  for (const [x, z, r] of d.clear || []) for (let i = 0; i < trees.n; i++) if (Math.hypot(trees.P[i * 3] - x, trees.P[i * 3 + 2] - z) < r) trees.M.fill(0, i * 16, i * 16 + 15);
+  for (const [x, z, r] of d.clear || []) for (let i = 0; i < trees.plain; i++) if (Math.hypot(trees.P[i * 3] - x, trees.P[i * 3 + 2] - z) < r) trees.M.fill(0, i * 16, i * 16 + 15);
+  b.file ||= d.file.slice(0, -5);
   if (d.view) b.view = d.view; // 很長的東西（圍牆）指定找建築時看哪裡
   pending.push({ d, b, old, box: new THREE.Box3(V(v[0], v[1], v[2]), V(v[3], v[4], v[5])), tries: 0 }); lod.key = '';
 }
@@ -475,13 +494,19 @@ function queue(all) {
   const p = fly ? fly.q : camera.position, out = [], near = T ? Math.max(2, T.load) : 1e9; ff.setFromProjectionMatrix(fm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
   const mine = T && !all ? details.filter(own) : null, full = mine && mine.length >= T.n ? Math.max(0, ...mine.map(q => q.box.distanceToPoint(p))) - 30 : 1e9;   // 手機：同時只留最近的幾棟
   for (const q of pending) {
-    if (T && !T.n && !q.d.always) continue; const e = q.box.distanceToPoint(p); if (!all && !q.d.always && (e >= near || e > full)) continue;   // always：球場、裝置藝術，遠處也要看得到
+    if (T && !T.n && !q.d.always) continue; const e = q.box.distanceToPoint(p); if (!all && !q.d.always && (e >= near || e > full && !LOAD.one)) continue;   // always：球場、裝置藝術，遠處也要看得到
+    if (!LOAD.hallFirst) { out.push([-(q.d.always ? Math.min(e, near - 1) : e), q]); continue; }
     out.push([(q.d.file === 'lm_hall.json' ? 2e6 : FIRST(q.d) ? 1e6 : 0) + q.box.getSize(fs).length() / Math.max(20, e) * (ff.intersectsBox(q.box) ? 1 : .15), q]);
   }
-  return out.sort((a, b) => b[0] - a[0]).map(a => a[1]);
+  out.sort((a, b) => b[0] - a[0]); if (LOAD.one && !all && out.length && !out[0][1].d.always && -out[0][0] > full) return [];   // 最近的一棟也比手上的都遠：先不載入
+  return out.map(a => a[1]);
 }
 function retry(q, e) { console.warn(q.d.file, e); const i = pending.indexOf(q); if (i >= 0) pending.splice(i, 1); q.ask = q.got = false; if (++q.tries < 3) setTimeout(() => pending.push(q), 4000 * q.tries); }   // 下載失敗：過幾秒再試，最多三次
 function pump(all) {
+  if (LOAD.one) { // 手機：一次一棟，下載完就放進場景
+    if (busy.size) return Promise.race(busy); const q = queue(all)[0]; if (!q) return null; pending.splice(pending.indexOf(q), 1); diag.doing = '載入 ' + q.d.label;
+    const job = loadDetail(q).catch(e => { pending.push(q); retry(q, e); }).finally(() => { fetched.delete(q.d.file); busy.delete(job); diag.doing = '看畫面'; showCount(); }); busy.add(job); return job;
+  }
   if (busy.size < PUT && pending.length) {
     for (const q of queue(all).slice(0, GET)) {
       if (!q.ask) { q.ask = true; getDetail(q.d.file).then(() => { q.got = true; }, e => retry(q, e)); }
@@ -502,9 +527,9 @@ async function loadDetail({ d, b, old, box, built }) { // built：手機釋放�
   gltf.scene.traverse(m => { if (m.isMesh) { const k = m.material.uuid; if (!by.has(k)) by.set(k, { mat: m.material, list: [] }); const g = worldGeometry(m, true); if (d.lift) g.translate(0, d.lift, 0); by.get(k).list.push(g); } }); // lift：鋪面和地面太貼近時整件抬高幾公分
   for (const { mat, list } of by.values()) {
     const isStep = !!d.steps && d.steps.includes(mat.name); // steps：可以走上去的台階材質，不當障礙物
-    const g = mergeGeometries(list), n = blenderOnly(mat); if (n?.noise_color_a) noisy(mat, n.noise_color_a, n.noise_color_b, n.noise_scale_per_m); if (mat.map) mat.map.anisotropy = touch ? 4 : 16;
+    const cloth = d.file === 'art_flag.json' && CLOTH.test(mat.name); let g = mergeGeometries(list); if (cloth) g = finer(g); const n = blenderOnly(mat); if (n?.noise_color_a) noisy(mat, n.noise_color_a, n.noise_color_b, n.noise_scale_per_m); if (mat.map) mat.map.anisotropy = touch ? 4 : 16;
     wallDetail(mat); mat.side = mat.shadowSide = THREE.DoubleSide; const k = d.file.startsWith('lm_') && LAYER[mat.name]; if (k) Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -k, polygonOffsetUnits: -k * 2 });
-    const net = /^sp_net/.test(mat.name), m = new THREE.Mesh(g, d.ground || mat.name === 'road_verge' ? groundMat : mat); const clear = d.file === 'lm_ermen.json' && mat.name === 'gate_glass'; if (clear) { mat.color.setRGB(.13, .33, .14); Object.assign(mat, { transparent: true, opacity: .48, depthWrite: false, side: THREE.FrontSide, envMapIntensity: 2 }); } /* 清華園門的玻璃：淡綠、看得到後面 */ m.castShadow = !net && !clear; m.receiveShadow = true; if (net) mat.depthWrite = false; /* 圍網看得過去，也不投下整片影子 */ m.userData.b = b; group.add(m); m.updateMatrixWorld(); if (!d.ground) picks.push(m);
+    const net = /^sp_net/.test(mat.name), m = new THREE.Mesh(g, d.ground || mat.name === 'road_verge' ? groundMat : mat); const clear = d.file === 'lm_ermen.json' && mat.name === 'gate_glass'; if (clear) { mat.color.setRGB(.13, .33, .14); Object.assign(mat, { transparent: true, opacity: .48, depthWrite: false, side: THREE.FrontSide, envMapIntensity: 2 }); } /* 清華園門的玻璃：淡綠、看得到後面 */ m.castShadow = !net && !clear; m.receiveShadow = true; if (cloth) { wave(mat); cloths.push(m); flagState(); } if (net) mat.depthWrite = false; /* 圍網看得過去，也不投下整片影子 */ m.userData.b = b; group.add(m); m.updateMatrixWorld(); if (!d.ground) picks.push(m);
     if (!old.length) b.geos.push(g);
     if (built) continue;
     if (!NEEDWALK) continue;
@@ -525,13 +550,24 @@ function release() {
   for (let i = details.length; i--;) {
     const q = details[i]; if (!own(q) || !over.has(q) && q.box.distanceToPoint(camera.position) < KEEP) continue;
     if (q.group.visible) { q.group.visible = false; q.old.forEach(b => showBase(b, true)); }
-    q.group.traverse(m => { if (!m.isMesh) return; const k = picks.indexOf(m); if (k >= 0) picks.splice(k, 1); m.geometry.dispose(); for (const t of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap']) m.material[t]?.dispose(); m.material.dispose(); });
+    q.group.traverse(m => { if (!m.isMesh) return; const k = picks.indexOf(m); if (k >= 0) picks.splice(k, 1); m.geometry.dispose(); if (m.material === groundMat) return; /* 地面的材質是共用的，放掉會讓整片地面變黑 */ for (const t of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap']) m.material[t]?.dispose(); m.material.dispose(); });
     if (!q.old.length) q.b.geos.length = 0; scene.remove(q.group); details.splice(i, 1); pending.push({ d: q.d, b: q.b, old: q.old, box: q.box, tries: 0, built: true }); shadowDirty = true;
   }
 }
 function swapDetails() {
   for (const q of details) if (q.small) { const on = q.box.distanceToPoint(camera.position) < q.d.small[1] * (touch ? .4 : 1) * (q.small[0]?.visible ? 1.1 : 1); if (on !== q.small[0]?.visible) { for (const m of q.small) m.visible = on; shadowDirty = true; } }
   for (const q of details) { const d = q.box.distanceToPoint(camera.position), on = d < q.far * (q.group.visible ? 1.1 : 1) || q.always && d < 3000 || q.d.always; if (on === q.group.visible) continue; q.group.visible = on; q.old.forEach(b => showBase(b, !on)); shadowSoon(); }
+}
+
+/* ---------- 長椅 ----------
+   benches.json：models 是 base64 的 glb，items 是 [第幾種, x, z, 朝向角度]。固定的東西，不受「動態效果」影響。 */
+async function loadBenches() {
+  const q = JSON.parse(await (await download('benches.json')).text()), up = V(0, 1, 0), one = V(1, 1, 1); let k = 0;
+  for (const b64 of Object.values(q.models)) {
+    const my = q.items.filter(i => i[0] === k), sc = (await parse64(b64)).scene; k++; sc.updateMatrixWorld(true);
+    sc.traverse(m => { if (!m.isMesh) return; const im = new THREE.InstancedMesh(worldGeometry(m), m.material, my.length); my.forEach(([, x, z, a], i) => im.setMatrixAt(i, new THREE.Matrix4().compose(V(x, ground(x, z), z), new THREE.Quaternion().setFromAxisAngle(up, a * Math.PI / 180), one))); im.castShadow = im.receiveShadow = true; scene.add(im); });
+  }
+  shadowSoon();
 }
 
 /* ---------- 校園周圍的道路、地面和路名 ----------
@@ -566,13 +602,21 @@ function showNames() {
 /* ---------- 點建築 ---------- */
 const ray = new THREE.Raycaster(), hi = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0xb01cb6, transparent: true, opacity: .42, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide }));
 hi.visible = false; scene.add(hi);
+// 學校的正式介紹：intros.json 是 { 檔名: [正式名稱, 介紹, [[來源, 網址]…]] }，由 tools/pack_intros.py 產生；只有名稱的就只顯示名稱
+let intros = {}, chosen = null;
 function select(b) {
+  chosen = b;
   hi.visible = !!b; $('info').hidden = !b; if (!b) return;
   if (b.geos.length) { hi.geometry.dispose(); hi.geometry = mergeGeometries(b.geos); } else hi.visible = false;
-  const h = parseFloat(b.ex.height), f = parseInt(b.ex.floors);
-  $('info').querySelector('h2').textContent = b.named ? b.ex.label : '沒有名稱的建築';
-  $('info').querySelector('p').textContent = [h ? `高約 ${h.toFixed(1)} 公尺` : '', f ? `${f} 層` : '', STATUS[b.ex.status], b.ex.landmark ? b.ex.photos ? '依照片製作' + (b.ex.guessed ? `。推測的部分：${b.ex.guessed}` : '') : b.ex.guessed || '推測' : b.ex.facade_source === '推測' ? '外牆是推測的' : '外牆照照片'].filter(Boolean).join('，');
+  const h = parseFloat(b.ex.height), f = parseInt(b.ex.floors), box = $('info'), q = intros[b.file] || [];
+  box.querySelector('h2').textContent = b.named ? q[0] || b.ex.label : '沒有名稱的建築';
+  const p = box.querySelector('p'); p.textContent = q[1] || ''; p.hidden = !q[1];
+  const src = $('src'); src.hidden = !q[2]?.length; src.replaceChildren('資料來源：', ...(q[2] || []).flatMap(([t, u], i) => { const a = document.createElement('a'); a.textContent = t; a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; return i ? ['、', a] : [a]; }));
+  $('note').textContent = [h ? `高約 ${h.toFixed(1)} 公尺` : '', f ? `${f} 層` : '', STATUS[b.ex.status], b.ex.landmark ? b.ex.photos ? '依照片製作' + (b.ex.guessed ? `。推測的部分：${b.ex.guessed}` : '') : b.ex.guessed || '推測' : b.ex.facade_source === '推測' ? '外牆是推測的' : '外牆照照片'].filter(Boolean).join('，');
+  $('noteB').hidden = false; showNote(false); box.scrollTop = 0;
 }
+// 建模時的說明（哪裡是推測的）收在按鈕後面，每次點新的建築都先收起來
+const showNote = on => { $('note').hidden = !on; $('noteB').setAttribute('aria-expanded', on); };
 function pick(e) {
   const r = renderer.domElement.getBoundingClientRect();
   ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), camera);
@@ -604,7 +648,7 @@ const GROUPS = [ // 跳轉按鈕，依類別分組：[名稱, 看的點, 鏡頭�
   ['宿舍', [['清齋', V(320, 100, 350), V(380, 112, 290)], ['儒齋', V(457, 96, 418), V(447, 104, 340)], ['學齋', V(316, 98, 488), V(385, 104, 470)], ['碩齋', V(686.8, 82.5, 360.5), V(722.3, 110.8, 274.7)], ['鴻齋', V(373.8, 95.1, 431.7), V(400.7, 111, 366.7)], ['誠齋', V(396.4, 88.7, 334.9), V(346.6, 103.4, 314.2)], ['義齋', V(392, 91.1, 365.7), V(339.7, 91.4, 344)], ['華齋', V(409.1, 77.6, 288.8), V(367.8, 88.6, 271.7)], ['信齋 A', V(572.7, 85.1, 354.3), V(565.8, 81.5, 339.9)], ['信齋 B', V(557, 88.3, 376.1), V(541.1, 95.8, 414.4)], ['信齋 C', V(524.8, 88.9, 390.7), V(509.4, 96.1, 427.9)], ['禮齋', V(533.8, 89.3, 361.3), V(557.5, 105.7, 304)], ['仁齋和實齋', V(525, 84.3, 317), V(560, 95.5, 275)], ['實齋交誼廳', V(470, 78, 298), V(500, 80, 290)], ['明齋', V(320.2, 67.4, 182.9), V(271.8, 83.8, 162.8)], ['平齋', V(315.6, 67.8, 198.4), V(269, 83.6, 179.1)], ['善齋', V(349.5, 68.7, 242.9), V(379.9, 78.1, 230.3)], ['新齋', V(290.4, 98.8, 296.3), V(261, 113.4, 225.5)], ['雅齋', V(178, 76, 185), V(186, 84, 230)], ['靜齋', V(122.4, 75.8, 204.1), V(150.9, 100.2, 135.2)], ['慧齋', V(124.7, 71.9, 248.9), V(183.2, 94.4, 224.6)], ['文齋', V(74.8, 80.7, 260.1), V(126.3, 79.3, 281.5)]]],
   ['生活、藝文和運動', [['大禮堂', V(386.7, 64.6, 81.5), V(419.9, 69.1, 76)], ['合勤演藝廳', V(408.2, 62.7, -11.2), V(387.1, 80.8, -62.3)], ['水木生活中心', V(423.5, 67.7, 230.3), V(430.6, 69, 197.3)], ['小吃部', V(305, 64.7, 130.7), V(303.4, 62.9, 101.8)], ['小吃部旁玻璃屋', V(327.8, 64.8, 163.1), V(364.9, 78, 147.7)], ['社團辦公室', V(415.2, 64, 132.9), V(475.4, 87.4, 108)], ['桌球館', V(146, 68.3, 10), V(112, 71.4, 18)], ['游泳池', V(142.4, 64.4, -68.2), V(72, 73.4, -68.2)], ['室內網球場', V(26.4, 63, -218.3), V(-30.3, 81.4, -241.9)], ['名人堂', V(282.7, 64.6, 45), V(328.4, 79.9, 26.1)], ['文學館', V(1.1, 97.8, 394.2), V(-15.1, 106.3, 355.1)], ['宏亮美術館', V(-26.3, 94, 858), V(49.8, 121.8, 889.5)], ['捷英文物館', V(66, 98, 920), V(45, 106, 965)], ['藝術工坊', V(414.4, 56.8, -225.2), V(407.5, 57.6, -241.7)], ['陶藝教室', V(495.9, 57.6, -278.7), V(503.8, 56, -297.8)], ['清華會館', V(98.7, 61.3, -408.5), V(71.1, 74.3, -341.9)], ['第二招待所', V(116.3, 61.2, -280.2), V(119.5, 60.3, -260)], ['BTB+', V(473.4, 85.1, 355.5), V(479.5, 85.2, 340.7)], ['T-house', V(473, 86.1, 364), V(490, 94.5, 378)], ['三合院', V(69, 87, 903), V(45, 100, 890)]]],
   ['球場和運動場', [['球場全景', V(30, 60, -40), V(330, 330, 60)], ['田徑場', V(-5, 65, 16), V(95, 105, 95)], ['司令台', V(56, 67.5, 18), V(20, 68.5, 18)], ['攀岩場', V(36, 71, 100), V(8, 73, 72)], ['棒球場', V(45, 60, -140), V(-40, 95, -85)], ['籃球場', V(122, 57, -170), V(168, 84, -215)], ['排球場', V(80, 66, 61), V(122, 86, 100)], ['室外網球場', V(-26, 56, -216), V(-75, 82, -170)], ['溜冰場', V(430, 60.5, 207.5), V(408, 72, 186)]]],
-  ['裝置藝術和亭子', [['葉子', V(-161.5, 93.5, 768), V(-146, 95, 784)], ['三腳鐘', V(486, 58.8, -34), V(473, 60.8, -34)], ['旗桿與升旗臺', V(516.3, 62, -62.4), V(500, 63, -48)], ['昇華', V(66, 67, -24), V(82, 70, -24)], ['無聲的對話', V(46.4, 82.5, 430), V(38, 83.5, 440)], ['鳳凰', V(374, 60.6, 52.6), V(379.7, 61.6, 58.3)], ['堅毅之心', V(478, 57.7, -82.6), V(471, 59, -74)], ['日晷', V(537.7, 56.5, -182.7), V(527, 61, -171)], ['對奕對藝', V(22, 84.5, 815), V(11.4, 88.5, 825.6)], ['清鏡', V(353.5, 60, -33), V(343, 60.5, -44)], ['沉思者', V(501.5, 57.3, -131.5), V(497, 58.4, -127)], ['痕', V(336, 59, -86.3), V(331, 60.5, -82)], ['清齋公共藝術', V(336.5, 82.5, 354), V(325.9, 85.5, 364.6)], ['易．翼', V(596, 58, -86), V(596, 59.5, -97)], ['奕園石碑', V(134, 75.5, 679), V(143, 77, 676)], ['奕園緣起碑', V(62, 77, 715.6), V(68, 78, 710)], ['舊日晷', V(163.4, 58.8, -123), V(169, 59.8, -117)], ['壬戌亭', V(262, 57, -78), V(250, 60, -64)], ['梅亭', V(20, 81, 181), V(28.5, 83, 189.5)], ['月涵亭', V(-3.7, 91.5, 255), V(8.3, 94.5, 243)], ['奕亭', V(50.4, 78, 717.5), V(38, 81, 705)]]],
+  ['裝置藝術和亭子', [['葉子', V(-161.5, 93.5, 768), V(-146, 95, 784)], ['三腳鐘', V(486, 58.8, -34), V(473, 60.8, -34)], ['旗桿與升旗臺', V(516.3, 62, -62.4), V(500, 63, -48)], ['昇華', V(66, 67, -24), V(82, 70, -24)], ['無聲的對話', V(46.4, 82.5, 430), V(38, 83.5, 440)], ['鳳凰', V(374, 60.6, 52.6), V(379.7, 61.6, 58.3)], ['堅毅之心', V(478, 57.7, -82.6), V(471, 59, -74)], ['日晷', V(537.7, 56.5, -182.7), V(527, 61, -171)], ['對奕對藝', V(22, 84.5, 815), V(11.4, 88.5, 825.6)], ['清鏡', V(353.5, 60, -33), V(343, 60.5, -44)], ['沉思者', V(501.5, 57.3, -131.5), V(497, 58.4, -127)], ['痕', V(336, 59, -86.3), V(331, 60.5, -82)], ['清齋公共藝術', V(336.5, 82.5, 354), V(325.9, 85.5, 364.6)], ['易．翼', V(596, 58, -86), V(596, 59.5, -97)], ['奕園石碑', V(134, 75.5, 679), V(143, 77, 676)], ['奕園緣起碑', V(62, 77, 715.6), V(68, 78, 710)], ['舊日晷', V(248.2, 56, -117.9), V(253.8, 57, -111.9)], ['壬戌亭', V(262, 57, -78), V(250, 60, -64)], ['梅亭', V(20, 81, 181), V(28.5, 83, 189.5)], ['月涵亭', V(-3.7, 91.5, 255), V(8.3, 94.5, 243)], ['奕亭', V(50.4, 78, 717.5), V(38, 81, 705)]]],
   ['研究和其他設施', [['原子爐', V(187.2, 80.4, 502.2), V(221.1, 106.7, 420.2)], ['同位素館', V(208.4, 76.3, 551.4), V(275.7, 98.1, 579.2)], ['加速器館', V(203.5, 77.7, 622.2), V(180.3, 96.8, 566.2)], ['高能光電', V(168, 84.9, 623.6), V(148.6, 80.8, 670.5)], ['動機化學', V(515.2, 60.8, -260.6), V(611.1, 96.7, -300.4)], ['合金實驗館', V(3, 58.8, -252.8), V(-48.7, 77.4, -231.3)], ['材料實驗館', V(70.2, 62.8, -245.6), V(92.4, 64.7, -299.4)], ['創新育成中心', V(-99.2, 108, 910.4), V(-203.6, 108.5, 953.6)], ['舊創新育成中心', V(656.8, 61.7, -86.2), V(628.9, 86, -153.5)], ['自強樓', V(165, 56, -284), V(185, 62, -259)], ['莊敬樓', V(62, 56, -318), V(18, 72, -345)], ['醫輔中心', V(429.1, 61.5, -201.5), V(383.3, 75.9, -220.5)], ['駐警隊', V(168.2, 72.5, 303.7), V(141.5, 70.9, 314.7)], ['機車塔', V(554.5, 59.3, -310.1), V(487.7, 82, -337.8)], ['電工房', V(262.7, 66.9, 170.5), V(229.7, 79.1, 156.8)], ['北區廢水處理廠', V(242.3, 56.8, -267.1), V(216.9, 55.3, -277.6)], ['南區廢水處理廠', V(179.2, 81, 711.8), V(193, 90.2, 678.5)], ['配水池', V(-267.1, 106.6, 593.8), V(-310.4, 123.9, 611.7)], ['女廁所', V(-219.4, 93.3, 858.6), V(-225.8, 93.5, 874.1)]]],
 ];
 for (const [i, [g, list]] of GROUPS.entries()) { // 平常只展開第一組，免得面板太長
@@ -666,10 +710,11 @@ $('walls').onclick = e => { const v = e.currentTarget.getAttribute('aria-pressed
 const setAO = on => { aoOn = on; $('ao').setAttribute('aria-pressed', on); if (!on) ao.free(); }, setGrade = on => { renderer.toneMappingExposure = on ? -1 : 1; $('grade').setAttribute('aria-pressed', on); };
 setAO(aoOn); $('ao').onclick = () => setAO(!aoOn); $('grade').onclick = () => setGrade(renderer.toneMappingExposure > 0);
 const setRefl = on => { lake?.set(on); $('refl').setAttribute('aria-pressed', on); }; $('refl').onclick = () => setRefl(!lake?.on);
+$('moving').onclick = () => setMoving(!moving);
 $('names2').onclick = e => { namesOn = !namesOn; e.currentTarget.setAttribute('aria-pressed', namesOn); };
 $('level').onchange = e => { level = e.target.value; };
-$('info').querySelector('button').onclick = () => select(null);
-$('find').onchange = e => { const q = e.target.value.trim(); if (!q) return; const b = buildings.find(b => b.named && b.ex.label === q) || buildings.find(b => b.named && b.ex.label.includes(q)); if (b) focus(b); else { select(null); $('info').hidden = false; $('info').querySelector('h2').textContent = '找不到這棟建築'; $('info').querySelector('p').textContent = `沒有名稱含「${q}」的建築，試試簡短一點的字。`; } };
+$('info').querySelector('.x').onclick = () => select(null); $('noteB').onclick = () => showNote($('note').hidden);
+$('find').onchange = e => { const q = e.target.value.trim(); if (!q) return; const name = b => intros[b.file]?.[0] || '', b = buildings.find(b => b.named && (b.ex.label === q || name(b) === q)) || buildings.find(b => b.named && (b.ex.label.includes(q) || name(b).includes(q))); if (b) focus(b); else { select(null); $('info').hidden = false; $('info').querySelector('h2').textContent = '找不到這棟建築'; $('src').hidden = $('noteB').hidden = $('note').hidden = true; $('info').querySelector('p').hidden = false; $('info').querySelector('p').textContent = `沒有名稱含「${q}」的建築，試試簡短一點的字。`; } };
 
 /* ---------- 流暢度 ---------- */
 let benching = false;
@@ -702,8 +747,8 @@ function step(now) {
     controls.update(); const g = ground(camera.position.x, camera.position.z) + 4; if (camera.position.y < g) camera.position.y = g;
   }
   const near = walking ? .2 : THREE.MathUtils.clamp(camera.position.distanceTo(controls.target) * .02, .15, 20); if (Math.abs(near - camera.near) > near * .1) { camera.near = near; camera.updateProjectionMatrix(); }
-  for (const m of waterMats) m.normalMap.offset.set(now * .000012, now * .000019); lake?.tick(now);
-  sky.position.copy(camera.position); fitShadow(); if (!T || now - pumped > Math.min(T.gap, 120) && !busy.size) { pumped = now; if (touch) release(); pump(); } draw(); showNames();
+  for (const m of waterMats) m.normalMap.offset.set(now * .000012, now * .000019); lake?.tick(now); if (moving) { lawnTick(now); for (const q of movers) q.update(now * .001, camera); }
+  sky.position.copy(camera.position); fitShadow(); if (!T || now - pumped > T.gap && !busy.size) { pumped = now; if (touch) release(); pump(); } draw(); showNames();
   if (++frames && now - mark > 1000) { { const f = frames * 1000 / (now - mark); $('fps').textContent = Math.round(f); if (now - mark < 1600 && now > 4000 && trees) { adapt(f); lake?.adapt(f); } $('fine').textContent = trees ? trees.near.reduce((a, m) => a + m.count, 0).toLocaleString() + ' 棵' : ''; } frames = 0; mark = now; $('tris').textContent = renderer.info.render.triangles.toLocaleString(); $('calls').textContent = renderer.info.render.calls; $('res').textContent = `${cv.width}×${cv.height}`; }
 }
 /* ---------- 3D 畫面被系統收回 ---------- */
@@ -752,14 +797,15 @@ if (touch) {
 }
 try {
   resize(); hint();
-  const fast = groundImage(tier > 0 ? 'ground_phone.webp' : 'ground_fast.webp'), list = download('details.json').then(b => b.text()).then(JSON.parse); fast.catch(() => {}); list.catch(() => {});
-  const [model, inst, , tints] = await Promise.all([download(MODEL).then(b => b.text()).then(JSON.parse), download('instances.json').then(b => b.text()).then(JSON.parse), download('fields.json').then(b => b.text()).then(readFields), download('colors.json').then(b => b.text()).then(JSON.parse).catch(() => ({}))]); COLORS = tints;
-  if (!T) list.then(L => L.filter(FIRST).sort((a, b) => (a.file !== 'lm_hall.json') - (b.file !== 'lm_hall.json')).forEach(d => getDetail(d.file))).catch(() => {});   // 電腦：整理場景時先下載湖邊和大禮堂
+  const getGround = () => groundImage(tier > 0 ? 'ground_phone.webp' : 'ground_fast.webp'), getList = () => download('details.json').then(b => b.text()).then(JSON.parse);
+  const treeFile = f => f + (Q ? '?v=' + Q : ''); let fast, list, newTrees; if (LOAD.early) { newTrees = loadNewTrees(treeFile); newTrees.catch(() => {}); fast = getGround(); list = getList(); fast.catch(() => {}); list.catch(() => {}); }
+  const [model, inst, , tints] = await Promise.all([download(MODEL).then(b => b.text()).then(JSON.parse), download('instances.json').then(b => b.text()).then(JSON.parse), download('fields.json').then(b => b.text()).then(readFields), LOAD.tint ? download('colors.json').then(b => b.text()).then(JSON.parse).catch(() => ({})) : {}]); COLORS = tints; fast ??= getGround();
+  if (LOAD.hallFirst) list.then(L => L.filter(FIRST).sort((a, b) => (a.file !== 'lm_hall.json') - (b.file !== 'lm_hall.json')).forEach(d => getDetail(d.file))).catch(() => {});   // 電腦：整理場景時先下載湖邊和大禮堂
   tDown = performance.now() - t0; $('msg').textContent = '整理場景…';
   diag.doing = '整理場景'; const parts = {};
   if (T) for (const q of model) { diag.doing = '整理 ' + q[0]; parts[q[0]] = await parse64(q[1]); q[1] = ''; }   // 手機一次只解開一個，字串用完就放掉
   else Object.assign(parts, Object.fromEntries(await Promise.all(model.map(async ([n, b]) => [n, await parse64(b)]))));
-  buildScene([parts.buildings.scene, parts.terrain.scene, parts.surfaces.scene]); buildTrees(inst, parts); groundMat.map = await fast;
+  buildScene([parts.buildings.scene, parts.terrain.scene, parts.surfaces.scene]); NT = await (newTrees || loadNewTrees(treeFile)).catch(e => (note(e), null)); await thinOutside(inst, groundMat, treeFile).catch(note); buildTrees(inst, parts); groundMat.map = await fast;
   if (lakeGeo) { const t0 = performance.now(); lake = makeLake({ renderer, scene, geo: lakeGeo, ripple: rippleMap(), ground, touch, sky }); lake.plantLater(trees, batch); lake.info.ms = Math.round(performance.now() - t0); setRefl(lake.on); }
   { const o = opening(); controls.target.copy(o.t); camera.position.copy(o.p); } controls.update(); const back = touch && st.cam && Date.now() - st.camAt < 12e4 ? st.cam : null; st.cam = null;
   if (back) { $('hour').value = back.hour; if (back.walk) { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(...back.q)); setWalk(true, [back.p[0], back.p[2], back.p[0] + f.x * 10, back.p[2] + f.z * 10]); } else { camera.position.set(...back.p); controls.target.set(...back.t); controls.update(); } }
@@ -770,8 +816,10 @@ try {
   diag.doing = '第一個畫面'; frame(performance.now());
   $('time').textContent = `${((performance.now() - t0) / 1000).toFixed(1)} 秒，${(bytes / 1e6).toFixed(1)} MB`; $('load').hidden = true;
   renderer.setAnimationLoop(frame); diag.doing = '牆面貼圖和周圍道路'; if (T && !T.wall) setWallDetail(false); else startWallDetail(); // 牆面貼圖等第一個畫面出來才下載
+  download('intros.json').then(b => b.text()).then(t => { intros = JSON.parse(t); if (chosen) select(chosen); }).catch(e => console.warn('建築介紹沒有載入', e));
+  setMoving(LOAD.moving); loadBenches().catch(e => console.warn('長椅沒有載入', e));
   const around = loadAround().catch(e => console.warn('周圍道路沒有載入', e));
-  list.then(L => { L.forEach(register); showCount(); });
+  list ??= getList(); list.then(L => { L.forEach(register); showCount(); });
   if (touch) { $('sharp').textContent = '手機版'; showCount(); } else (async () => { await list; while (pending.length) await new Promise(f => setTimeout(f, 200)); return groundImage('ground_cover.webp'); })().then(t => { const old = groundMat.map; groundMat.map = t; old.dispose(); $('sharp').textContent = `${(bytes / 1e6).toFixed(0)} MB`; }).catch(e => { console.warn(e); $('sharp').textContent = '快速版'; }).finally(showCount);
-  window.campus = { lake, setRefl, greet, ao, setAO, setGrade, bench, diag, gpuMB, st, tier, release, around, showNames, roadNames, scene, floors, solids, free, pump, pending, loadAll: async () => { while (pending.length || busy.size) await (pump(true) || new Promise(f => setTimeout(f, 50))); }, stairs, draw, floorAt, stepWalk, key, eye, details, adapt, LEVELS, fitShadow, get trees() { return trees; }, setHour, setLevel: v => level = v, stats: () => ({ ...renderer.info.render }), bench, setTrees, setWalk, focus, buildings, camera, controls, goTo, at, ground, renderer, times: () => ({ download: tDown, bytes }) };
+  window.campus = { lake, get birds() { return movers.find(q => q.name === '鴿子'); }, movers, setMoving, setRefl, greet, ao, setAO, setGrade, bench, diag, gpuMB, st, tier, release, around, showNames, roadNames, scene, floors, solids, free, pump, pending, loadAll: async () => { while (pending.length || busy.size) await (pump(true) || new Promise(f => setTimeout(f, 50))); }, stairs, draw, floorAt, stepWalk, key, eye, details, adapt, LEVELS, fitShadow, get trees() { return trees; }, setHour, setLevel: v => level = v, stats: () => ({ ...renderer.info.render }), bench, setTrees, setWalk, focus, buildings, camera, controls, goTo, at, ground, renderer, times: () => ({ download: tDown, bytes }) };
 } catch (e) { fail(e); }

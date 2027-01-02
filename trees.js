@@ -1,12 +1,9 @@
 /* 較自然的樹（全校）：枝幹由 EZ-Tree（MIT，Daniel Greenheck）產生，樹葉圖也來自 EZ-Tree。
    trees.json 有 5 種樹的近、中、遠版本，高度和寬度跟原本的樹相同，位置完全不動。產生方式見 gen.mjs、atlas.py。 */
 import * as THREE from 'three';
-import { leafA } from '../ao.js';
-import { LAKE } from './lake.js?v=894587';
-export const AREA = new URLSearchParams(location.search).get('area') === 'lake' ? 250 : 1e9;   // ?area=lake 只換湖邊 250 公尺內
+import { leafA } from './ao.js?v=64';
 // 寄梅亭小島的樹：照片 No. 412、413、417 看得到好幾棵，位置是推的（避開亭子、鋪面和橋頭）。欄位和 instances.json 相同
 export const ISLAND = [[499.6, 57.7, 84.8, .6, .84, 1, .3], [502.6, 57.7, 81.9, 2.4, .8, 1, .12], [508.3, 57.65, 81.9, 4.1, .74, 3, .2], [511.0, 57.65, 86.6, 5.2, .78, 1, .34], [506.2, 57.7, 92.3, 3.3, .8, 1, .25]];
-export const inArea = (x, z) => Math.hypot(Math.max(LAKE.x0 - x, 0, x - LAKE.x1), Math.max(LAKE.z0 - z, 0, z - LAKE.z1)) < AREA;
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
 function geo(d, scale) {
   const g = new THREE.BufferGeometry(), a = new Uint8Array(bytes(d.a)), n = a.length / 4, L = new Float32Array(n), S = new Float32Array(n), N = new Int8Array(bytes(d.n)), M = new Float32Array(n * 3);
@@ -37,26 +34,23 @@ function leafMat(map) {
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = leafA;'); };
   m.customProgramCacheKey = () => 'tree_new'; return m;
 }
-/* 校區外的樹只留一部分；其餘的位置還在 instances.json，網址加 ?outside=all 就全部回來。拿掉樹的地方，地面畫成從空中看的樹冠 */
-export async function thinOutside(base, q, inst, mat) {
+/* 校區外只在邊緣和路旁留一點樹，操場後方那片樹林的內部也減少（outside.json，由 tools/outside.py 產生）；拿掉的位置還在 instances.json，網址加 ?outside=all 就全部回來。拿掉樹的地方，地面圖原本畫的是深色樹林底，改成和旁邊一樣的草地顏色（不要畫花紋，會像影子） */
+export async function thinOutside(inst, mat, at) {
   if (new URLSearchParams(location.search).get('outside') === 'all') return;
-  const o = await (await fetch(base + 'outside.json' + q)).json(), keep = new Set(o.keep), map = await new THREE.TextureLoader().loadAsync(base + 'forest.webp' + q); map.flipY = false;
-  inst.trees = inst.trees.filter((t, i) => t[5] < 5 || keep.has(i));
+  const o = await (await fetch(at('outside.json'))).json(), keep = new Set(o.keep), drop = new Set(o.drop), map = await new THREE.TextureLoader().loadAsync(at('forest.webp')); map.flipY = false;
+  inst.trees = inst.trees.filter((t, i) => t[5] < 5 ? !drop.has(i) : keep.has(i));
   const was = mat.onBeforeCompile, key = mat.customProgramCacheKey(), box = new THREE.Vector4(o.box[0], o.box[1], 1 / o.box[2], 1 / o.box[3]);
   mat.onBeforeCompile = (s, r) => { was.call(mat, s, r); s.uniforms.tFor = { value: map }; s.uniforms.uFor = { value: box };
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vFor;').replace('#include <project_vertex>', '#include <project_vertex>\nvFor = ( modelMatrix * vec4( transformed, 1. ) ).xyz;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-varying vec3 vFor; uniform sampler2D tFor; uniform vec4 uFor;
-vec2 fh( vec2 p ) { p = fract( p * vec2( .1031, .1030 ) ); p += dot( p, p.yx + 33.33 ); return fract( vec2( p.x + p.y, p.x * 1.7 + p.y ) * ( p.yx + 7.3 ) ); }`)
+varying vec3 vFor; uniform sampler2D tFor; uniform vec4 uFor;`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
   { float fm = smoothstep( .25, .8, texture2D( tFor, ( vFor.xz - uFor.xy ) * uFor.zw ).r );
-    if ( fm > 0. ) { vec2 p = vFor.xz / 7.5, c = floor( p ); float b = 9., id = 0.; for ( int i = 0; i < 9; i ++ ) { vec2 g = c + vec2( i % 3 - 1, i / 3 - 1 ), h = fh( g ); float d = distance( p, g + .15 + h * .7 ); if ( d < b ) { b = d; id = h.x; } }
-      float fw = smoothstep( .6, 2., length( fwidth( p ) ) ), crown = mix( smoothstep( .85, .1, b ), .55, fw ); id = mix( id, .5, fw );   // 遠到分不出一棵棵時用平均色，不會閃
-      diffuseColor.rgb = mix( diffuseColor.rgb, mix( vec3( .016, .034, .008 ), vec3( .092, .160, .030 ) * ( .75 + .5 * id ), crown ), fm * .94 ); } }`); };
+    diffuseColor.rgb = mix( diffuseColor.rgb, vec3( .112, .188, .044 ), fm * .8 ); }`); };
   mat.customProgramCacheKey = () => key + '|forest'; mat.needsUpdate = true;
 }
-export async function loadNewTrees(base, q) {
-  const j = await (await fetch(base + 'trees.json' + q)).json(), map = await new THREE.TextureLoader().loadAsync(base + 'tree_leaf.webp' + q);
+export async function loadNewTrees(at) {
+  const j = await (await fetch(at('trees.json'))).json(), map = await new THREE.TextureLoader().loadAsync(at('tree_leaf.webp'));
   map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4; map.generateMipmaps = true; map.minFilter = THREE.LinearMipmapLinearFilter;
   return { mat: leafMat(map), shadow: new THREE.MeshBasicMaterial({ map, alphaTest: .42, colorWrite: false, depthWrite: false, side: THREE.DoubleSide }), kinds: j.kinds.map(k => ({ near: geo(k.near, j.scale), mid: geo(k.mid, j.scale), far: geo(k.far, j.scale) })) };
 }
