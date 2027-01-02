@@ -35,18 +35,28 @@ function leafMat(map) {
   m.customProgramCacheKey = () => 'tree_new'; return m;
 }
 /* 校區外只在邊緣和路旁留一點樹，操場後方那片樹林的內部也減少（outside.json，由 tools/outside.py 產生）；拿掉的位置還在 instances.json，網址加 ?outside=all 就全部回來。half 是樹密的地方拿掉的一半（tools/half.py），加 ?half=no 只讓這些回來。拿掉樹的地方，地面圖原本畫的是深色樹林底，改成和旁邊一樣的草地顏色（不要畫花紋，會像影子） */
-export async function thinOutside(inst, mat, at) {
+// 光復路旁、正門東南那一條在校區外：沒有名稱的建築、樹、裡面的巷子和路燈拿掉（outside.json 的 cut，由 tools/cut.py 產生；Jimmy 2027-01-02）。原始資料都還在，網址加 ?cut=no 就回來
+let sheet; const load = at => sheet ||= fetch(at('outside.json')).then(r => r.json());
+const inside = (L, x, z) => { let on = false; for (let i = 0, j = L.length - 1; i < L.length; j = i++) { const [a, b] = L[i], [c, d] = L[j]; if (b > z !== d > z && x < (c - a) * (z - b) / (d - b) + a) on = !on; } return on; };
+export async function loadCut(at) {
+  if (new URLSearchParams(location.search).get('cut') === 'no') return null;
+  const { cut } = await load(at); if (!cut) return null;
+  const keep = cut.keep.map(([a, b, c, d]) => { const L = Math.hypot(c - a, d - b); return [a, b, (c - a) / L, (d - b) / L, L]; });
+  const kept = (x, z, w) => keep.some(([a, b, u, v, L]) => { const t = (x - a) * u + (z - b) * v; return t < L && Math.abs((z - b) * u - (x - a) * v) < w; });   // 接正門和操場的兩段路留著
+  return { ids: new Set(cut.ids), trees: new Set(cut.trees), at: (x, z, w = 6) => x > 700 && inside(cut.poly, x, z) && !kept(x, z, w) };
+}
+export async function thinOutside(inst, mat, at, cut) {
   if (new URLSearchParams(location.search).get('outside') === 'all') return;
-  const o = await (await fetch(at('outside.json'))).json(), keep = new Set(o.keep), drop = new Set(new URLSearchParams(location.search).get('half') === 'no' ? o.drop : [...o.drop, ...o.half || []]), map = await new THREE.TextureLoader().loadAsync(at('forest.webp')); map.flipY = false;
-  inst.trees = inst.trees.filter((t, i) => t[5] < 5 ? !drop.has(i) : keep.has(i));
+  const o = await load(at), keep = new Set(o.keep), drop = new Set(new URLSearchParams(location.search).get('half') === 'no' ? o.drop : [...o.drop, ...o.half || []]), map = await new THREE.TextureLoader().loadAsync(at('forest.webp')); map.flipY = false;
+  inst.trees = inst.trees.filter((t, i) => cut?.trees.has(i) ? false : t[5] < 5 ? !drop.has(i) : keep.has(i));
   const was = mat.onBeforeCompile, key = mat.customProgramCacheKey(), box = new THREE.Vector4(o.box[0], o.box[1], 1 / o.box[2], 1 / o.box[3]);
-  mat.onBeforeCompile = (s, r) => { was.call(mat, s, r); s.uniforms.tFor = { value: map }; s.uniforms.uFor = { value: box };
+  mat.onBeforeCompile = (s, r) => { was.call(mat, s, r); s.uniforms.tFor = { value: map }; s.uniforms.uFor = { value: box }; s.uniforms.uCut = { value: cut ? .96 : 0 };
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vFor;').replace('#include <project_vertex>', '#include <project_vertex>\nvFor = ( modelMatrix * vec4( transformed, 1. ) ).xyz;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-varying vec3 vFor; uniform sampler2D tFor; uniform vec4 uFor;`)
+varying vec3 vFor; uniform sampler2D tFor; uniform vec4 uFor; uniform float uCut;`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-  { float fm = smoothstep( .25, .8, texture2D( tFor, ( vFor.xz - uFor.xy ) * uFor.zw ).r );
-    diffuseColor.rgb = mix( diffuseColor.rgb, vec3( .112, .188, .044 ), fm * .8 ); }`); };
+  { vec4 fq = texture2D( tFor, ( vFor.xz - uFor.xy ) * uFor.zw ); float fm = max( smoothstep( .25, .8, fq.r ) * .8, smoothstep( .25, .8, fq.g ) * uCut );
+    diffuseColor.rgb = mix( diffuseColor.rgb, vec3( .112, .188, .044 ), fm ); }`); };
   mat.customProgramCacheKey = () => key + '|forest'; mat.needsUpdate = true;
 }
 export async function loadNewTrees(at) {

@@ -2,8 +2,8 @@ import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes, setWallSiz
 import * as THREE from 'three';
 import { makeAO, leafA } from '../ao.js?v=64';
 import { makeLake, splitLake, wetGround } from '../lake.js?v=64';   // 成功湖的水面
-import { shareTextures, dropTexture, uploadAndFree, freeAttributes, bytesOf, frameOf, packGeometry, place, plainShape, textured, canJoin, joinMaterial, stain } from './pack.js?v=65a';   // 省記憶體
-import { loadNewTrees, thinOutside, ISLAND } from './trees.js?v=65a';   // 較自然的樹
+import { shareTextures, dropTexture, uploadAndFree, freeAttributes, bytesOf, frameOf, packGeometry, place, plainShape, textured, canJoin, joinMaterial, stain } from './pack.js?v=65b';   // 省記憶體
+import { loadNewTrees, thinOutside, loadCut, ISLAND } from './trees.js?v=65b';   // 較自然的樹
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -36,7 +36,7 @@ const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
 /* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
    逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
-const VER = 'v65a測試';
+const VER = 'v65b測試';
 const WALK = false, NEEDWALK = WALK || !!window.BAKE || !!window.TESTWALK;   // 「走進校園」暫時停用（按鈕反灰）；改成 true 就全部恢復
 const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
@@ -185,9 +185,9 @@ function noisy(mat, a, b, scale, leaf) {
 const CAMPUS = { x0: 0, z0: 0, nx: 0, nz: 0, step: 5 };
 
 const Q = document.documentElement.dataset.v || '';   // GitHub 版：檔名後面加版本號，手機才不會拿到舊檔
-const OWN = new Set(['outside.json',]);   // 測試頁自己的檔案
+const OWN = new Set(['forest.webp','outside.json',]);   // 測試頁自己的檔案
 async function download(url) {
-  const res = await fetch(OWN.has(url) ? 'lawn/' + url + '?v=65a' : url + (Q ? '?v=' + Q : '')); if (!res.ok) throw new Error(`下載失敗（${res.status}）`);
+  const res = await fetch(OWN.has(url) ? 'lawn/' + url + '?v=65b' : url + (Q ? '?v=' + Q : '')); if (!res.ok) throw new Error(`下載失敗（${res.status}）`);
   const rd = res.body.getReader(), parts = [];
   for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); bytes += value.length; $('msg').textContent = `下載模型 ${(bytes / 1e6).toFixed(1)} MB`; }
   return new Blob(parts);
@@ -293,14 +293,26 @@ function tintBlock(g, ex, name) {
   g.setAttribute('color', new THREE.BufferAttribute(a, 3));
 }
 const HIDE = new Set(['pitch', 'pitch.001', '室外網球場', '棒球場', '籃球場', '排球場', '溜冰場', 'w1060264592', 'w1075268912', 'w1075272386']);
-function buildScene(scenes) {
+// 拿掉範圍裡的巷子：三角形的中心在裡面就不畫
+function trim(g, cut, w) {
+  const p = g.attributes.position, I = g.index.array, K = i => Math.round(p.getX(i) * 20) + ',' + Math.round(p.getZ(i) * 20), k = [], gone = new Set(), up = new Map();
+  const top = a => { while (up.get(a) !== a) a = up.get(a); return a; };
+  for (let i = 0; i < I.length; i += 3) { const t = [I[i], I[i + 1], I[i + 2]], c = w => cut.at((p.getX(t[0]) + p.getX(t[1]) + p.getX(t[2])) / 3, (p.getZ(t[0]) + p.getZ(t[1]) + p.getZ(t[2])) / 3, w); if (c(w) || t.some(v => cut.at(p.getX(v), p.getZ(v), w)) && c(0)) t.forEach(v => gone.add(K(v))); else k.push(t); }
+  for (let i = 0; i < p.count; i++) if (Math.hypot(p.getX(i) - 897.2, p.getZ(i) - 74.5) < 3.2) p.setXYZ(i, p.getX(i) + 5.8, p.getY(i), p.getZ(i) - 3.5); // 操場旁那條路的末端原本差幾公尺沒接上，少了後面的路會變成斷頭，拉過去接
+  if (!gone.size) return;
+  // 邊界上剩下的零星碎片（不到 12 個三角形、原本和拿掉的部分相連）一起拿掉
+  const keys = k.map(t => { const q = t.map(K); q.forEach(a => up.has(a) || up.set(a, a)); up.set(top(q[1]), top(q[0])); up.set(top(q[2]), top(q[0])); return q; }), n = {}, hit = new Set();
+  keys.forEach(q => { const r = top(q[0]); n[r] = (n[r] || 0) + 1; if (q.some(a => gone.has(a))) hit.add(r); });
+  g.setIndex(k.filter((t, i) => { const r = top(keys[i][0]); return n[r] >= 12 || !hit.has(r); }).flat());
+}
+function buildScene(scenes, cut) {
   const groups = new Map(), maskTris = { building: [], road: [], water: [], pitch: [], path: [] };
   for (const sc of scenes) { sc.updateMatrixWorld(true); sc.traverse(m => {
     if (!m.isMesh) return;
     const ex = extra(m), mat = m.material;
-    if (HIDE.has(ex.label)) return;
+    if (HIDE.has(ex.label) || ex.cat === 'building' && cut?.ids.has(ex.osm_id || ex.label)) return;
     if (m.isInstancedMesh) { const c = m.clone(); m.matrixWorld.decompose(c.position, c.quaternion, c.scale); c.castShadow = c.receiveShadow = true; scene.add(c); return; }
-    const g = worldGeometry(m, true);
+    const g = worldGeometry(m, true); if (cut && (ex.cat === 'road' || ex.cat === 'path')) trim(g, cut, m.material.name === 'asphalt' ? 3 : 6);
     if (ex.cat === 'terrain' && ex.label === 'terrain') return buildTerrain(g);
     maskTris[ex.cat]?.push(g); if (LOAD.tint && ex.cat === 'building') { tintBlock(g, ex, mat.name); mat.vertexColors = true; }
     const key = ex.cat + mat.uuid; if (!groups.has(key)) groups.set(key, { cat: ex.cat, mat, list: [] });
@@ -808,14 +820,14 @@ if (touch) {
 try {
   resize(); hint();
   const getGround = () => groundImage(tier > 0 ? 'ground_phone.webp' : 'ground_fast.webp'), getList = () => download('details.json').then(b => b.text()).then(JSON.parse);
-  const treeFile = f => OWN.has(f) ? 'lawn/' + f + '?v=65a' : f + (Q ? '?v=' + Q : ''); let fast, list, newTrees; if (LOAD.early) { newTrees = loadNewTrees(treeFile); newTrees.catch(() => {}); fast = getGround(); list = getList(); fast.catch(() => {}); list.catch(() => {}); }
+  const treeFile = f => OWN.has(f) ? 'lawn/' + f + '?v=65b' : f + (Q ? '?v=' + Q : ''); let fast, list, newTrees; if (LOAD.early) { newTrees = loadNewTrees(treeFile); newTrees.catch(() => {}); fast = getGround(); list = getList(); fast.catch(() => {}); list.catch(() => {}); }
   const [model, inst, , tints] = await Promise.all([download(MODEL).then(b => b.text()).then(JSON.parse), download('instances.json').then(b => b.text()).then(JSON.parse), download('fields.json').then(b => b.text()).then(readFields), LOAD.tint ? download('colors.json').then(b => b.text()).then(JSON.parse).catch(() => ({})) : {}]); COLORS = tints; fast ??= getGround();
   if (LOAD.hallFirst) list.then(L => L.filter(FIRST).sort((a, b) => (a.file !== 'lm_hall.json') - (b.file !== 'lm_hall.json')).forEach(d => getDetail(d.file))).catch(() => {});   // 電腦：整理場景時先下載湖邊和大禮堂
   tDown = performance.now() - t0; $('msg').textContent = '整理場景…';
   diag.doing = '整理場景'; const parts = {};
   if (T) for (const q of model) { diag.doing = '整理 ' + q[0]; parts[q[0]] = await parse64(q[1]); q[1] = ''; }   // 手機一次只解開一個，字串用完就放掉
   else Object.assign(parts, Object.fromEntries(await Promise.all(model.map(async ([n, b]) => [n, await parse64(b)]))));
-  buildScene([parts.buildings.scene, parts.terrain.scene, parts.surfaces.scene]); NT = await (newTrees || loadNewTrees(treeFile)).catch(e => (note(e), null)); await thinOutside(inst, groundMat, treeFile).catch(note); buildTrees(inst, parts); groundMat.map = await fast;
+  const cut = await loadCut(treeFile).catch(e => (note(e), null)); if (cut) inst.lamps = inst.lamps.filter(l => !cut.at(l[0], l[2])); buildScene([parts.buildings.scene, parts.terrain.scene, parts.surfaces.scene], cut); NT = await (newTrees || loadNewTrees(treeFile)).catch(e => (note(e), null)); await thinOutside(inst, groundMat, treeFile, cut).catch(note); buildTrees(inst, parts); groundMat.map = await fast;
   if (lakeGeo) { const t0 = performance.now(); lake = makeLake({ renderer, scene, geo: lakeGeo, ripple: rippleMap(), ground, touch, sky }); lake.plantLater(trees, batch); lake.info.ms = Math.round(performance.now() - t0); setRefl(lake.on); }
   { const o = opening(); controls.target.copy(o.t); camera.position.copy(o.p); } controls.update(); const back = touch && st.cam && Date.now() - st.camAt < 12e4 ? st.cam : null; st.cam = null;
   if (back) { $('hour').value = back.hour; if (back.walk) { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(...back.q)); setWalk(true, [back.p[0], back.p[2], back.p[0] + f.x * 10, back.p[2] + f.z * 10]); } else { camera.position.set(...back.p); controls.target.set(...back.t); controls.update(); } }
