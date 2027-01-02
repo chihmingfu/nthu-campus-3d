@@ -1,13 +1,13 @@
 import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes, setWallSize } from '../wall_detail.js?v=62';
 import * as THREE from 'three';
 import { makeAO, leafA } from '../ao.js?v=62';
-import { makeLake, splitLake, wetGround } from './lake.js?v=64d';   // 成功湖的水面
-import { loadNewTrees, thinOutside, inArea, ISLAND } from './trees.js?v=64d';   // 較自然的樹
+import { makeLake, splitLake, wetGround } from './lake.js?v=64e';   // 成功湖的水面
+import { loadNewTrees, thinOutside, inArea, ISLAND } from './trees.js?v=64e';   // 較自然的樹
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { makeGreet, greetImage, ON as GREET } from '../greet.js?v=62';   // 新年
-import { CLOTH, finer, wave, makeBirds, tick as lawnTick, still } from './lawn.js?v=64d';   // 飄動的國旗、鴿子
+import { CLOTH, finer, wave, makeBirds, tick as lawnTick, still } from './lawn.js?v=64e';   // 飄動的國旗、鴿子
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // 模型都在 campus.json（每行一個 base64 的 glb），由 pack_detail.py 產生。樹和路燈的位置在 instances.json。
@@ -35,7 +35,7 @@ const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
 /* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
    逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
-const VER = 'v64d測試';
+const VER = 'v64e測試';
 const WALK = false, NEEDWALK = WALK || !!window.BAKE || !!window.TESTWALK;   // 「走進校園」暫時停用（按鈕反灰）；改成 true 就全部恢復
 const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
@@ -804,7 +804,7 @@ if (touch) {
 try {
   resize(); hint();
   const getGround = () => groundImage(tier > 0 ? 'ground_phone.webp' : 'ground_fast.webp'), getList = () => download('lawn/details.json').then(b => b.text()).then(JSON.parse);
-  const treeFile = f => 'lawn/' + f + (Q ? '?v=' + Q : ''); let fast, list, newTrees; if (LOAD.early) { newTrees = loadNewTrees(treeFile); newTrees.catch(() => {}); fast = getGround(); list = getList(); fast.catch(() => {}); list.catch(() => {}); }
+  const treeFile = f => 'lawn/' + f + '?v=64e'; let fast, list, newTrees; if (LOAD.early) { newTrees = loadNewTrees(treeFile); newTrees.catch(() => {}); fast = getGround(); list = getList(); fast.catch(() => {}); list.catch(() => {}); }
   const [model, inst, , tints] = await Promise.all([download(MODEL).then(b => b.text()).then(JSON.parse), download('instances.json').then(b => b.text()).then(JSON.parse), download('fields.json').then(b => b.text()).then(readFields), LOAD.tint ? download('colors.json').then(b => b.text()).then(JSON.parse).catch(() => ({})) : {}]); COLORS = tints; fast ??= getGround();
   if (LOAD.hallFirst) list.then(L => L.filter(FIRST).sort((a, b) => (a.file !== 'lm_hall.json') - (b.file !== 'lm_hall.json')).forEach(d => getDetail(d.file))).catch(() => {});   // 電腦：整理場景時先下載湖邊和大禮堂
   tDown = performance.now() - t0; $('msg').textContent = '整理場景…';
