@@ -1,10 +1,10 @@
-import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes, wallReady, setWallSize } from './wall_detail.js?v=65e';
+import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes, wallReady, setWallSize } from './wall_detail.js?v=65f';
 import * as THREE from 'three';
 import { makeAO, leafA } from '../ao.js?v=64';
-import { makeLake, splitLake, wetGround } from './lake.js?v=65e';   // 成功湖的水面
-import { shareTextures, dropTexture, uploadAndFree, freeAttributes, bytesOf, frameOf, packGeometry, place, plainShape, textured, canJoin, joinMaterial, stain } from './pack.js?v=65e';   // 省記憶體
-import { FAR, farMesh, farNames } from './far.js?v=65e';   // 遠看用的建築
-import { loadNewTrees, thinOutside, loadCut, ISLAND } from './trees.js?v=65e';   // 較自然的樹
+import { makeLake, splitLake, wetGround } from './lake.js?v=65f';   // 成功湖的水面
+import { shareTextures, dropTexture, uploadAndFree, freeAttributes, bytesOf, frameOf, packGeometry, place, plainShape, textured, canJoin, joinMaterial, stain } from './pack.js?v=65f';   // 省記憶體
+import { FAR, farMesh, farNames } from './far.js?v=65f';   // 遠看用的建築
+import { loadNewTrees, thinOutside, loadCut, ISLAND } from './trees.js?v=65f';   // 較自然的樹
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -37,7 +37,7 @@ const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
 /* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
    逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
-const VER = 'v65e測試';
+const VER = 'v65f測試';
 const WALK = false, NEEDWALK = WALK || !!window.BAKE || !!window.TESTWALK;   // 「走進校園」暫時停用（按鈕反灰）；改成 true 就全部恢復
 const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
@@ -189,7 +189,7 @@ const CAMPUS = { x0: 0, z0: 0, nx: 0, nz: 0, step: 5 };
 const Q = document.documentElement.dataset.v || '';   // GitHub 版：檔名後面加版本號，手機才不會拿到舊檔
 const OWN = new Set(['far.json','forest.webp','outside.json','sizes.json',]);   // 測試頁自己的檔案
 async function download(url) {   // 15 秒沒有收到任何資料就放棄重來，最多三次；找不到檔案（4xx）不重試
-  const at = OWN.has(url) ? 'lawn/' + url + '?v=65e' : url + (Q ? '?v=' + Q : '');
+  const at = OWN.has(url) ? 'lawn/' + url + '?v=65f' : url + (Q ? '?v=' + Q : '');
   for (let n = 0; ; n++) {
     const stop = new AbortController(); let got = 0, timer; const alive = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(new Error('下載停住了')), 15000); };
     try {
@@ -876,7 +876,7 @@ try {
   resize(); hint();
   const getGround = () => groundImage(tier > 0 ? 'ground_phone.webp' : 'ground_fast.webp'), getList = () => download('details.json').then(b => b.text()).then(JSON.parse);
   if (load.on) download('sizes.json').then(b => b.text()).then(t => { load.sizes = JSON.parse(t); measure(); tell(); }).catch(() => {});
-  const treeFile = f => OWN.has(f) ? 'lawn/' + f + '?v=65e' : f + (Q ? '?v=' + Q : ''); let fast, list, newTrees; if (LOAD.early || LOAD.cover) { newTrees = loadNewTrees(treeFile); newTrees.catch(() => {}); fast = getGround(); list = getList(); fast.catch(() => {}); list.catch(() => {}); }
+  const treeFile = f => OWN.has(f) ? 'lawn/' + f + '?v=65f' : f + (Q ? '?v=' + Q : ''); let fast, list, newTrees; if (LOAD.early || LOAD.cover) { newTrees = loadNewTrees(treeFile); newTrees.catch(() => {}); fast = getGround(); list = getList(); fast.catch(() => {}); list.catch(() => {}); }
   const [model, inst, , tints] = await Promise.all([download(MODEL).then(b => b.text()).then(JSON.parse), download('instances.json').then(b => b.text()).then(JSON.parse), download('fields.json').then(b => b.text()).then(readFields), LOAD.tint ? download('colors.json').then(b => b.text()).then(JSON.parse).catch(() => ({})) : {}]); COLORS = tints; fast ??= getGround();
   if (LOAD.hallFirst && !LOAD.cover) list.then(L => L.filter(FIRST).sort((a, b) => (a.file !== 'lm_hall.json') - (b.file !== 'lm_hall.json')).forEach(d => getDetail(d.file))).catch(() => {});   // 電腦：整理場景時先下載湖邊和大禮堂
   tDown = performance.now() - t0; await step1(); if (!load.on) $('msg').textContent = '整理場景…';
