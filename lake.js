@@ -67,7 +67,7 @@ vec2 rp( vec2 p, float t, float c, float s, vec2 v ){ return texture2D( tN, mat2
     for (const [i, k, isN] of L) { const m = (isN ? A : B)[k], c = m.count++; m.instanceMatrix.array.set(T.M.subarray(i * 16, i * 16 + 16), c * 16); m.geometry.attributes.aTint.array[c] = T.tint[i]; }
     for (const m of [...A, ...B]) if (m) { m.visible = false; m.instanceMatrix.needsUpdate = m.geometry.attributes.aTint.needsUpdate = true; trees.push(m); } }
   function free() { rt?.dispose(); rt = null; key = ''; U.tR.value = null; U.uR.value = 0; }
-  function reflect(camera, hideList, details, treesOn, tag) {
+  function reflect(camera, hideList, details, treesOn, tag, sims = new Map()) {
     const y = LAKE.y, dist = box.distanceToPoint(camera.position), fade = 1 - THREE.MathUtils.smoothstep(dist, 900, 1300);
     m4.multiplyMatrices(camera.projectionMatrix, m4.copy(camera.matrixWorld).invert()); fr.setFromProjectionMatrix(m4); info.fresh = false;
     if (!on || fade <= 0 || camera.position.y < y + .2) { U.uR.value = 0; return; } if (!fr.intersectsBox(box)) return;
@@ -79,7 +79,7 @@ vec2 rp( vec2 p, float t, float c, float s, vec2 v ){ return texture2D( tN, mat2
     const p = camera.position; cam.position.set(p.x, 2 * y - p.y, p.z); cam.up.set(0, 1, 0).applyQuaternion(camera.quaternion); cam.up.y *= -1; v.set(0, 0, -1).applyQuaternion(camera.quaternion); cam.lookAt(p.x + v.x, 2 * y - p.y - v.y, p.z + v.z); cam.updateMatrixWorld(); cam.projectionMatrix.copy(camera.projectionMatrix);
     U.uRM.value.set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
     pl.setComponents(0, 1, 0, -y + LK.CLIP).applyMatrix4(cam.matrixWorldInverse); const e = cam.projectionMatrix.elements, c = q.set(pl.normal.x, pl.normal.y, pl.normal.z, pl.constant), X = (Math.sign(c.x) + e[8]) / e[0], Y = (Math.sign(c.y) + e[9]) / e[5], W = (1 + e[10]) / e[14]; c.multiplyScalar(2 / (c.x * X + c.y * Y - c.z + c.w * W)); e[2] = c.x; e[6] = c.y; e[10] = c.z + 1; e[14] = c.w; cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
-    const off = [mesh, ...hideList]; for (const D of details) if (D.box.distanceToPoint(v.set(THREE.MathUtils.clamp(D.box.getCenter(v).x, LAKE.x0, LAKE.x1), y, THREE.MathUtils.clamp(v.z, LAKE.z0, LAKE.z1))) > (touch ? 60 : 320)) off.push(D.group);
+    const off = [mesh, ...hideList]; for (const D of [...details, ...sims.values()]) if (D.box.distanceToPoint(v.set(THREE.MathUtils.clamp(D.box.getCenter(v).x, LAKE.x0, LAKE.x1), y, THREE.MathUtils.clamp(v.z, LAKE.z0, LAKE.z1))) > (touch ? 60 : 320)) off.push(D.group || D.mesh);
     const was = off.map(m => m.visible); for (const m of off) m.visible = false; if (treesOn && trees) for (const m of trees) m.visible = true;
     const sh = renderer.shadowMap.needsUpdate, sp = sky.position.clone(); renderer.shadowMap.needsUpdate = false; sky.position.copy(cam.position); sky.updateMatrixWorld(); renderer.setRenderTarget(rt); renderer.render(scene, cam); renderer.setRenderTarget(null); renderer.shadowMap.needsUpdate = sh; sky.position.copy(sp); sky.updateMatrixWorld();
     info.triangles = renderer.info.render.triangles; info.calls = renderer.info.render.calls; info.draws++; info.fresh = true; off.forEach((m, i) => m.visible = was[i]); if (trees) for (const m of trees) m.visible = false; U.uR.value = fade;

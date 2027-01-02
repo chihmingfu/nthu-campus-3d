@@ -88,9 +88,10 @@ let want = true, started = false;
 const refresh = () => { for (const q of Object.values(sets)) q.on.value = want && q.left === 0 ? 1 : 0; };
 function fetchMaps(q) {
   if (q.asked || !started || !want) return; q.asked = true;   // 關著的時候不下載
-  for (const s of ['c', 'n']) loader.load(`${q.base}wall_${q.kind}_${s}.webp${V ? '?v=' + V : ''}`, t => { q[s].image = half(t); if (q[s].image.getContext) { const w = size, u = q[s]; u.onUpdate = () => { u.userData.wh = { width: w, height: w }; u.image.width = u.image.height = 1; u.onUpdate = null; }; } q[s].needsUpdate = true; q.left--; refresh(); }, undefined, () => console.warn('牆面質地沒有載入', q.kind, s));
+  for (const s of ['c', 'n']) loader.load(`${q.base}wall_${q.kind}_${s}.webp${V ? '?v=' + V : ''}`, t => { q[s].image = half(t); if (q[s].image.getContext) { const w = size, u = q[s]; u.onUpdate = () => { u.userData.wh = { width: w, height: w }; u.image.width = u.image.height = 1; u.onUpdate = null; }; } q[s].needsUpdate = true; q.left--; refresh(); }, undefined, () => { q.bad = true; console.warn('牆面質地沒有載入', q.kind, s); });
 }
 export const setWallDetail = v => { want = !!v; Object.values(sets).forEach(fetchMaps); refresh(); };
+export const wallReady = () => !want || !started || Object.values(sets).every(q => q.left === 0 || q.bad);
 export const wallDetailOn = () => want;
 export const startWallDetail = () => { started = true; Object.values(sets).forEach(fetchMaps); };   // 第一個畫面出來之後呼叫一次
 function maps(kind, base) {
