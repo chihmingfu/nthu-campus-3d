@@ -1,9 +1,11 @@
-/* 較自然的樹（成功湖試做）：枝幹由 EZ-Tree（MIT，Daniel Greenheck）產生，樹葉圖也來自 EZ-Tree。
+/* 較自然的樹（全校）：枝幹由 EZ-Tree（MIT，Daniel Greenheck）產生，樹葉圖也來自 EZ-Tree。
    trees.json 有 5 種樹的近、中、遠版本，高度和寬度跟原本的樹相同，位置完全不動。產生方式見 gen.mjs、atlas.py。 */
 import * as THREE from 'three';
 import { leafA } from '../ao.js';
-import { LAKE } from './lake.js?v=42bc55';
-export const AREA = new URLSearchParams(location.search).get('area') === 'all' ? 1e9 : 250;   // 湖邊幾公尺內換新樹
+import { LAKE } from './lake.js?v=7869af';
+export const AREA = new URLSearchParams(location.search).get('area') === 'lake' ? 250 : 1e9;   // ?area=lake 只換湖邊 250 公尺內
+// 寄梅亭小島的樹：照片 No. 412、413、417 看得到好幾棵，位置是推的（避開亭子、鋪面和橋頭）。欄位和 instances.json 相同
+export const ISLAND = [[499.6, 57.7, 84.8, .6, .84, 1, .3], [502.6, 57.7, 81.9, 2.4, .8, 1, .12], [508.3, 57.65, 81.9, 4.1, .74, 3, .2], [511.0, 57.65, 86.6, 5.2, .78, 1, .34], [506.2, 57.7, 92.3, 3.3, .8, 1, .25]];
 export const inArea = (x, z) => Math.hypot(Math.max(LAKE.x0 - x, 0, x - LAKE.x1), Math.max(LAKE.z0 - z, 0, z - LAKE.z1)) < AREA;
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
 function geo(d, scale) {
@@ -23,12 +25,13 @@ function leafMat(map) {
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float leafA; varying float vLeaf, vShade, vTint; varying vec3 vT;')
       .replace('#include <map_fragment>', ALPHA)
       .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
-  if ( vLeaf > .5 ) { vec3 c = diffuseColor.rgb; c = mix( c, c * vec3( 1.45, 1.22, .72 ), vTint * 1.3 ); diffuseColor.rgb = c * mix( .30, 1.25, vShade ); }   // 樹冠裡面暗、外面亮；每棵深淺不同
+  if ( vLeaf > .5 ) { vec3 c = diffuseColor.rgb; c = mix( c, c * vec3( 1.32, 1.18, .75 ), vTint * 1.3 ); diffuseColor.rgb = c * mix( .30, 1.25, vShade ); }   // 樹冠裡面暗、外面亮；每棵深淺不同
   else { float k = sin( vT.y * 9. + sin( vT.x * 31. ) * 2. + sin( vT.z * 27. ) * 2. ) * .5 + .5; diffuseColor.rgb = mix( vec3( .060, .047, .036 ), vec3( .135, .112, .088 ), k ) * vShade; }`)
       .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize( vNormal ), nonPerturbedNormal = normal;')   // 葉片正反面用同一個方向，整個樹冠才像一團，不會一片亮一片暗
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
   #if NUM_DIR_LIGHTS > 0
-  { float back = pow( clamp( dot( -directionalLights[ 0 ].direction, normalize( vViewPosition ) ), 0., 1. ), 3. ); reflectedLight.indirectSpecular *= .15; reflectedLight.directSpecular *= .4; reflectedLight.indirectDiffuse *= mix( .75, 1., vShade );   // 葉子不反射天空，不然會泛灰藍
+  { float back = pow( clamp( dot( -directionalLights[ 0 ].direction, normalize( vViewPosition ) ), 0., 1. ), 3. ); reflectedLight.indirectSpecular *= .15; reflectedLight.directSpecular *= .4; reflectedLight.indirectDiffuse *= vLeaf > .5 ? mix( 1.25, 2., vShade ) : 1.5;   // 葉子互相透光，樹林裡不會全黑（照片 No. 422）
+      // 葉子不反射天空，不然會泛灰藍
     reflectedLight.directDiffuse += vLeaf * vShade * vShade * back * .10 * directionalLights[ 0 ].color * diffuseColor.rgb * vec3( 1.2, 1.25, .5 ); }   // 逆光時葉子透一點光
   #endif`)
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = leafA;'); };

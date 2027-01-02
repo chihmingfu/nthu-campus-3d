@@ -1,8 +1,8 @@
 import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes, setWallSize } from '../wall_detail.js';
 import * as THREE from 'three';
 import { makeAO, leafA } from '../ao.js';
-import { makeLake, splitLake, wetGround } from './lake.js?v=42bc55';   // 成功湖的水面
-import { loadNewTrees, inArea } from './trees.js?v=42bc55';   // 較自然的樹
+import { makeLake, splitLake, wetGround } from './lake.js?v=7869af';   // 成功湖的水面
+import { loadNewTrees, inArea, ISLAND } from './trees.js?v=7869af';   // 較自然的樹
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -370,9 +370,10 @@ function batch(geo, mat, max) {
 let NT = null;
 const slot = i => trees.kind[i] % 5 + (trees.fresh && trees.area[i] ? 5 : 0), fine = i => trees.kind[i] < 5 || trees.fresh && trees.area[i];
 function buildTrees(inst, parts) {
+  const plain = inst.trees.length; if (NT) inst.trees.push(...ISLAND);   // 小島的樹排在最後面
   const n = inst.trees.length, M = new Float32Array(n * 16), P = new Float32Array(n * 3), tint = new Float32Array(n), kind = new Uint8Array(n), o = new THREE.Object3D(), per = [0, 0, 0, 0, 0], camp = [0, 0, 0, 0, 0];
   inst.trees.forEach(([x, y, z, r, s, k, t], i) => { o.position.set(x, y, z); o.rotation.y = r; o.scale.setScalar(s); o.updateMatrix(); o.matrix.toArray(M, i * 16); P.set([x, y + 5, z], i * 3); tint[i] = t; kind[i] = k; per[k % 5]++; if (k < 5) camp[k]++; });
-  trees = { n, M, P, tint, kind, area: new Uint8Array(n), fresh: !!NT, near: [], mid: [], far: [], tiny: [], shMid: [], shFar: [], cand: new Uint32Array(n), dist: new Float32Array(n) };
+  trees = { n, M, P, tint, kind, area: new Uint8Array(n), fresh: !!NT, plain, near: [], mid: [], far: [], tiny: [], shMid: [], shFar: [], cand: new Uint32Array(n), dist: new Float32Array(n) };
   for (let k = 0; k < 5; k++) {
     const G = [`tree_${k}`, `tree_${k + 5}`, `far_${k + 5}`].map(q => treeGeo(parts[q])), b = blenderOnly(G[1].userData.leaf);
     const mat = noisy(new THREE.MeshStandardMaterial({ roughness: .85, side: THREE.DoubleSide }), b.noise_color_a, b.noise_color_b, b.noise_scale_per_m, true);
@@ -382,7 +383,7 @@ function buildTrees(inst, parts) {
   }
   if (NT) { const c = [0, 0, 0, 0, 0]; for (let i = 0; i < n; i++) if (inArea(P[i * 3], P[i * 3 + 2])) { trees.area[i] = 1; c[kind[i] % 5]++; }
     NT.kinds.forEach((G, k) => { const u = Math.max(1, c[k]); trees.near.push(batch(G.near, NT.mat, u)); trees.mid.push(batch(G.mid, NT.mat, u)); trees.far.push(batch(G.far, NT.mat, u)); if (trees.tiny.length > k) trees.tiny[k + 5] = batch(trees.tiny[k].geometry, trees.tiny[k].material, u);
-      for (const [a, g] of [[trees.shMid, tier > 0 ? G.far : G.mid], [trees.shFar, G.far]]) { const m = batch(g, NT.shadow, u); m.castShadow = true; m.receiveShadow = false; m.visible = false; a.push(m); } }); trees.newCount = c.reduce((a, b) => a + b); }
+      for (const [a, g] of [[trees.shMid, tier > 0 ? G.far : G.mid], [trees.shFar, G.far]]) { const m = batch(g, NT.shadow, u); m.castShadow = true; m.receiveShadow = false; m.visible = false; a.push(m); } }); trees.newCount = c.reduce((a, b) => a + b); trees.keep = M.slice(plain * 16); }
   o.scale.setScalar(1); parts.lamp.scene.updateMatrixWorld(true);
   parts.lamp.scene.traverse(m => { if (!m.isMesh) return; const im = new THREE.InstancedMesh(worldGeometry(m), m.material, inst.lamps.length); inst.lamps.forEach(([x, y, z, r, s], i) => { o.position.set(x, y, z); o.rotation.y = r; o.scale.setScalar(s); o.updateMatrix(); im.setMatrixAt(i, o.matrix); }); im.castShadow = im.receiveShadow = true; im.computeBoundingSphere(); scene.add(im); });
 }
@@ -420,7 +421,7 @@ function updateShadow() {
   sh.forEach(done); renderer.shadowMap.needsUpdate = true; const hide = touch && trees ? [...trees.near, ...trees.mid, ...trees.far, ...trees.tiny].filter(m => m.visible) : []; for (const m of hide) m.visible = false;   // 這次只要陰影，手機不必連樹再畫一遍
   renderer.setRenderTarget(tiny); renderer.render(scene, camera); renderer.setRenderTarget(null); for (const m of hide) m.visible = true; for (const m of sh) m.visible = false;
 }
-function setFresh(on) { if (!trees || !NT) return; trees.fresh = on; $('fresh').setAttribute('aria-pressed', on); shadowDirty = true; lake?.replant(trees, batch); }   // 新舊樹切換，方便比較
+function setFresh(on) { if (!trees || !NT) return; trees.fresh = on; for (let i = trees.plain; i < trees.n; i++) for (const k of [0, 1, 2, 4, 5, 6, 8, 9, 10]) trees.M[i * 16 + k] = on ? trees.keep[(i - trees.plain) * 16 + k] : 0; $('fresh').setAttribute('aria-pressed', on); shadowDirty = true; lake?.replant(trees, batch); }   // 新舊樹切換，方便比較
 function setTrees(on) { treesOn = on; $('trees').setAttribute('aria-pressed', on); shadowDirty = true; }
 let greet = null;   // 新年字樣
 let shadowN = 0, lookOnly = false;
@@ -472,7 +473,7 @@ function register(d) {
   if (old.length && !b.named) { b.named = true; b.ex.label = d.label; addName(d.label); }   // 原本沒有名稱的方塊換成有名稱的模型
   if (old.length) Object.assign(b.ex, { height: d.height ?? b.ex.height, landmark: true, guessed: d.guessed, photos: d.photos });
   else if (!d.ground) { buildings.push(b); addName(d.label); }
-  for (const [x, z, r] of d.clear || []) for (let i = 0; i < trees.n; i++) if (Math.hypot(trees.P[i * 3] - x, trees.P[i * 3 + 2] - z) < r) trees.M.fill(0, i * 16, i * 16 + 15);
+  for (const [x, z, r] of d.clear || []) for (let i = 0; i < trees.plain; i++) if (Math.hypot(trees.P[i * 3] - x, trees.P[i * 3 + 2] - z) < r) trees.M.fill(0, i * 16, i * 16 + 15);
   if (d.view) b.view = d.view; // 很長的東西（圍牆）指定找建築時看哪裡
   pending.push({ d, b, old, box: new THREE.Box3(V(v[0], v[1], v[2]), V(v[3], v[4], v[5])), tries: 0 }); lod.key = '';
 }
@@ -777,7 +778,7 @@ try {
   diag.doing = '整理場景'; const parts = {};
   if (T) for (const q of model) { diag.doing = '整理 ' + q[0]; parts[q[0]] = await parse64(q[1]); q[1] = ''; }   // 手機一次只解開一個，字串用完就放掉
   else Object.assign(parts, Object.fromEntries(await Promise.all(model.map(async ([n, b]) => [n, await parse64(b)]))));
-  buildScene([parts.buildings.scene, parts.terrain.scene, parts.surfaces.scene]); NT = await loadNewTrees('trees/', '?v=42bc55').catch(e => (note(e), null)); buildTrees(inst, parts); if (!NT) $('fresh').disabled = true; groundMat.map = await fast;
+  buildScene([parts.buildings.scene, parts.terrain.scene, parts.surfaces.scene]); NT = await loadNewTrees('trees/', '?v=7869af').catch(e => (note(e), null)); buildTrees(inst, parts); if (!NT) $('fresh').disabled = true; groundMat.map = await fast;
   if (lakeGeo) { const t0 = performance.now(); lake = makeLake({ renderer, scene, geo: lakeGeo, ripple: rippleMap(), ground, touch, sky }); lake.plantLater(trees, batch); lake.info.ms = Math.round(performance.now() - t0); setRefl(lake.on); }
   { const o = opening(); controls.target.copy(o.t); camera.position.copy(o.p); } controls.update(); const back = touch && st.cam && Date.now() - st.camAt < 12e4 ? st.cam : null; st.cam = null;
   if (back) { $('hour').value = back.hour; if (back.walk) { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(...back.q)); setWalk(true, [back.p[0], back.p[2], back.p[0] + f.x * 10, back.p[2] + f.z * 10]); } else { camera.position.set(...back.p); controls.target.set(...back.t); controls.update(); } }
