@@ -1,10 +1,10 @@
-import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes, setWallSize } from '../wall_detail.js?v=64';
+import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes, wallReady, setWallSize } from './wall_detail.js?v=65e';
 import * as THREE from 'three';
 import { makeAO, leafA } from '../ao.js?v=64';
-import { makeLake, splitLake, wetGround } from '../lake.js?v=64';   // 成功湖的水面
-import { shareTextures, dropTexture, uploadAndFree, freeAttributes, bytesOf, frameOf, packGeometry, place, plainShape, textured, canJoin, joinMaterial, stain } from './pack.js?v=65d';   // 省記憶體
-import { FAR, farMesh } from './far.js?v=65d';   // 遠看用的建築
-import { loadNewTrees, thinOutside, loadCut, ISLAND } from './trees.js?v=65d';   // 較自然的樹
+import { makeLake, splitLake, wetGround } from './lake.js?v=65e';   // 成功湖的水面
+import { shareTextures, dropTexture, uploadAndFree, freeAttributes, bytesOf, frameOf, packGeometry, place, plainShape, textured, canJoin, joinMaterial, stain } from './pack.js?v=65e';   // 省記憶體
+import { FAR, farMesh, farNames } from './far.js?v=65e';   // 遠看用的建築
+import { loadNewTrees, thinOutside, loadCut, ISLAND } from './trees.js?v=65e';   // 較自然的樹
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -37,7 +37,7 @@ const touch = matchMedia('(pointer:coarse)').matches;
 if (innerWidth < 760) $('panel').open = false;
 /* 手機：省記憶體等級和狀態紀錄。iOS 會因為負擔太重而收回 3D 畫面（WebGL context 遺失），已解碼的圖片也一起不見，
    逐項補不可靠，所以記住鏡頭位置、整頁重新載入，並自動改用更省的等級。電腦版完全不走這裡。 */
-const VER = 'v65d測試';
+const VER = 'v65e測試';
 const WALK = false, NEEDWALK = WALK || !!window.BAKE || !!window.TESTWALK;   // 「走進校園」暫時停用（按鈕反灰）；改成 true 就全部恢復
 const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 2, aa: true, sh: 2048, near: 120, min: 60, max: 200, far: 260, tiny: 1e9, load: 260, keep: 416, n: 999, gap: 250, wall: 512, tex: 4096 },
@@ -45,23 +45,23 @@ const TIERS = [   // 平常用 0；真的又中斷時才自動往後退一級
   { dpr: 1.35, aa: false, sh: 1024, near: 5, min: 2, max: 10, far: 70, tiny: 320, load: 140, keep: 240, n: 5, gap: 1000, wall: 256, tex: 256 },
   { dpr: 1, aa: false, sh: 0, near: 0, min: 0, max: 0, far: 30, tiny: 180, load: 0, keep: 0, n: 0, gap: 1500, wall: 0, tex: 128 }];
 // 手機和電腦同一份程式，差別都寫在這裡（手機的畫質等級在上面的 TIERS）。手機沿用 v61 的載入方式，實機上確認過；要試新的，一項一項改成和電腦一樣。
-const LOAD = touch ? { one: true, early: false, tint: false, calmShadow: false, hallFirst: false, moving: false, share: true, pack: true, join: true, free: true, all: true, far: true } : { one: false, early: true, tint: true, calmShadow: true, hallFirst: true, moving: true, share: true, pack: true, join: true, free: false, all: true, far: FAR.on };
-const OFF = (new URLSearchParams(location.search).get('off') || '').split(',').filter(k => ['share', 'pack', 'join', 'free', 'all', 'far'].includes(k)); for (const k of OFF) LOAD[k] = false;   // 一項一項關掉，找問題用；說明在 pack.js
+const LOAD = touch ? { one: true, early: false, tint: false, calmShadow: false, hallFirst: false, moving: false, share: true, pack: true, join: true, free: true, all: true, far: true, cover: true } : { one: false, early: true, tint: true, calmShadow: true, hallFirst: true, moving: true, share: true, pack: true, join: true, free: false, all: true, far: true, cover: true };
+const OFF = (new URLSearchParams(location.search).get('off') || '').split(',').filter(k => ['share', 'pack', 'join', 'free', 'all', 'far', 'cover'].includes(k)); for (const k of OFF) LOAD[k] = false;   // 一項一項關掉，找問題用；說明在 pack.js
 const BIRDS = 8;   // 大草皮上空的鴿子數，手機和電腦一樣
-// one：一次只下載並放進一棟，中間照等級的 gap 休息；early：地面圖和建築清單和主檔一起下載；tint：簡單版方塊用各棟自己的顏色；calmShadow：連續載入時少重算陰影；hallFirst：大禮堂和成功湖先載入，其他照畫面上的大小（關掉就是最近的先）；moving：「動態效果」一開始開不開
+// cover：載入時蓋住校園、只顯示進度，全部放好才一次出現（見「載入畫面」一節）；one：一次只下載並放進一棟，中間照等級的 gap 休息；early：地面圖和建築清單和主檔一起下載；tint：簡單版方塊用各棟自己的顏色；calmShadow：連續載入時少重算陰影；hallFirst：大禮堂和成功湖先載入，其他照畫面上的大小（關掉就是最近的先）；moving：「動態效果」一開始開不開
 const store = { get() { for (const f of [() => localStorage.getItem('campusLawn'), () => window.name]) try { const v = JSON.parse(f()); if (v?.ver) return v; } catch { /* 換下一個地方找 */ } return null; },
   set(v) { const t = JSON.stringify(v); try { localStorage.setItem('campusLawn', t); } catch { /* 不能存 */ } try { window.name = t; } catch { /* 不能存 */ } } };
 const st = (() => { if (!touch) return {}; const q = store.get(), v = q?.ver === VER ? q : { ver: VER, auto: 0, pick: null, log: [] };
   if (v.live && !v.end && Date.now() - v.at < 6e5) { v.log.push({ ...v.live, why: '整頁被關掉' }); v.auto = Math.min(3, Math.max(v.auto, (v.live.tier ?? 0) + 1)); }
   v.log = [...v.log.slice(0, 1), ...v.log.slice(1).slice(-3)]; v.live = null; return v; })();
 const asked = touch ? new URLSearchParams(location.search).get('save') : null, pinned = touch && (/^[0-3]$/.test(asked || '') ? +asked : st.pick), tier = touch ? pinned ?? st.auto : -1, T = TIERS[tier] || null;
-if (T && LOAD.all && tier === 0) Object.assign(T, { load: 1e9, keep: 1e9 });   // 手機等級 0：每一棟都載入，不再釋放；中斷過、降到 1 級以後才只載附近的
-if (T && tier > 0) LOAD.far = false;   // 降級後建築會釋放，維持原本的做法
+if (T && LOAD.all && tier === 0) Object.assign(T, LOAD.far ? { load: FAR.at + 50, keep: FAR.at + 110, gap: 80 } : { load: 1e9, keep: 1e9 });   // 手機：走近的才載入完整模型，遠的是貼圖版
+if (T && tier > 0) FAR.at = Math.min(FAR.at, T.load * .8);
 const diag = { lost: 0, err: '', doing: '下載主檔' };
 const note = e => { diag.err = String(e?.message || e).slice(0, 90); };
 addEventListener('error', e => note(e.message)); addEventListener('unhandledrejection', e => note(e.reason));
 
-const fail = e => { console.error(e); $('load').hidden = false; $('msg').textContent = '無法顯示：' + (e?.message || e); };
+let dead = false; const fail = e => { dead = true; console.error(e); $('load').hidden = false; $('again').hidden = false; $('msg').textContent = '無法顯示：' + (e?.message || e); };
 if (T?.wall) setWallSize(T.wall);
 let renderer;
 try { renderer = new THREE.WebGLRenderer({ antialias: T ? T.aa : true, powerPreference: touch ? 'default' : 'high-performance' }); }
@@ -187,12 +187,54 @@ function noisy(mat, a, b, scale, leaf) {
 const CAMPUS = { x0: 0, z0: 0, nx: 0, nz: 0, step: 5 };
 
 const Q = document.documentElement.dataset.v || '';   // GitHub 版：檔名後面加版本號，手機才不會拿到舊檔
-const OWN = new Set(['far.json','forest.webp','outside.json',]);   // 測試頁自己的檔案
-async function download(url) {
-  const res = await fetch(OWN.has(url) ? 'lawn/' + url + '?v=65d' : url + (Q ? '?v=' + Q : '')); if (!res.ok) throw new Error(`下載失敗（${res.status}）`);
-  const rd = res.body.getReader(), parts = [];
-  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); bytes += value.length; $('msg').textContent = `下載模型 ${(bytes / 1e6).toFixed(1)} MB`; }
-  return new Blob(parts);
+const OWN = new Set(['far.json','forest.webp','outside.json','sizes.json',]);   // 測試頁自己的檔案
+async function download(url) {   // 15 秒沒有收到任何資料就放棄重來，最多三次；找不到檔案（4xx）不重試
+  const at = OWN.has(url) ? 'lawn/' + url + '?v=65e' : url + (Q ? '?v=' + Q : '');
+  for (let n = 0; ; n++) {
+    const stop = new AbortController(); let got = 0, timer; const alive = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(new Error('下載停住了')), 15000); };
+    try {
+      alive(); const res = await fetch(at, { signal: stop.signal }); if (!res.ok) throw Object.assign(new Error(`下載失敗（${res.status}）`), { final: res.status < 500 });
+      const rd = res.body.getReader(), parts = [];
+      for (;;) { const { done, value } = await rd.read(); if (done) break; alive(); parts.push(value); got += value.length; bytes += value.length; tell(); }
+      clearTimeout(timer); return new Blob(parts);
+    } catch (e) { clearTimeout(timer); bytes -= got; if (e.final || n >= 2) throw e; await new Promise(f => setTimeout(f, 1000 * (n + 1))); }
+  }
+}
+/* ---------- 載入畫面 ----------
+   貼圖版建築、沒有貼圖版的東西、開場附近的完整模型都放好，才一次顯示校園；其他完整模型之後在背景載入，到了才取代貼圖版。等的時候只看到進度。進度 = 已下載的量（sizes.json 有每個檔案的大小，由 tools/sizes.py 產生）
+   + 整理場景的步驟 + 擺好的棟數，只會往前。不會卡在這裡：檔案失敗就跳過；30 秒完全沒有進展就先顯示校園，其餘在背景繼續；
+   超過 45 秒會出現按鈕，可以先進去看。?off=cover 改回邊載入邊顯示。 */
+const load = { on: LOAD.cover, ready: false, sizes: null, goal: 0, total: 0, put: 0, steps: 0, best: 0, moved: performance.now(), mark: '' };
+const STEPS = 6, tick = () => new Promise(f => setTimeout(f));
+function tell() {
+  if (dead) return;
+  if (!load.on) { if (!window.campus) $('msg').textContent = `下載模型 ${(bytes / 1e6).toFixed(1)} MB`; return; }
+  const mark = `${bytes}|${load.put}|${load.steps}`; if (mark !== load.mark) { load.mark = mark; load.moved = performance.now(); }
+  const all = load.total || 8e7, b = Math.min(1, bytes / all), n = load.goal ? load.put / load.goal : 0; load.best = Math.max(load.best, .6 * b + .1 * Math.min(1, load.steps / STEPS) + .3 * n);
+  const pc = Math.min(99, Math.floor(load.best * 100)); $('bar').value = pc; $('pct').textContent = pc + '%';
+  $('msg').textContent = `下載 ${(Math.min(bytes, all) / 1e6).toFixed(0)} / ${(all / 1e6).toFixed(0)} MB` + (load.goal ? `，擺好 ${load.put} / ${load.goal} 棟` : load.steps ? '，整理場景' : '');
+}
+function measure(list) { const q = load.sizes; if (!q) return; const has = k => q.main[k] || 0, skip = ['trees.json', 'tree_leaf.webp', 'outside.json', 'forest.webp', 'holes.json'];   // 這幾個由別的模組下載，不算在 bytes
+  const main = [MODEL, 'instances.json', 'fields.json', 'details.json', 'around.json', 'benches.json', 'intros.json', 'sizes.json', ...(GREET ? ['greet.webp'] : []), ...(LOAD.tint ? ['colors.json'] : []), ...(LOAD.moving ? ['birds.json'] : []), ...(LOAD.far ? ['far.json'] : []), ...(tier > 0 ? ['ground_phone.webp'] : touch ? ['ground_fast.webp'] : ['ground_fast.webp', 'ground_cover.webp'])].filter(k => !skip.includes(k));
+  load.total = main.reduce((n, k) => n + has(k), 0) + (list ? list.map(d => q.detail[d.file] || 0) : [q.first[touch ? 1 : 0]]).reduce((a, b) => a + b, 0); }
+const step1 = async () => { load.steps++; tell(); if (load.on) await tick(); };
+function uncover() { if (!load.on) return; load.on = false; $('pct').textContent = ''; $('bar').hidden = $('skip').hidden = true; $('load').hidden = true; load.s = (performance.now() - t0) / 1000; $('time').textContent = `${load.s.toFixed(1)} 秒，${(bytes / 1e6).toFixed(0)} MB`; renderer.setAnimationLoop(frame); }
+if (load.on) { $('bar').hidden = false; $('skip').onclick = uncover; tell(); let was = performance.now(); const t = setInterval(() => { const now = performance.now(); if (!load.on) return clearInterval(t); if (now - was > 4000 && document.hidden) load.moved = now; was = now;
+  if (load.ready && now - t0 > 45000) $('skip').hidden = false; if (now - load.moved < 30000) return; if (load.ready) uncover(); else $('again').hidden = false; }, 1000); }
+// 地形、樹、簡單方塊都準備好以後：同時下載好幾棟，下載好就放，不必休息，也不必等畫面
+async function placeAll(extras) {
+  if (LOAD.far && !NEEDWALK) { diag.doing = '貼圖版建築'; await placeFars(new Set(await farNames(() => download('far.json')).catch(e => (note(e), [])))); } await step1();
+  const e = camera.position, hit = pending.filter(q => lone(q) || q.box.distanceToPoint(e) < FAR.at * 1.1), close = hit.filter(q => !lone(q)).sort((a, b) => a.box.distanceToPoint(e) - b.box.distanceToPoint(e));
+  const goal = [...hit.filter(lone), ...T ? close.slice(0, T.n) : close]; measure(goal.map(q => q.d)); load.goal = goal.length; load.ready = true; tell();
+  const AHEAD = T ? 6 : 12, came = []; let asked = 0, given = 0, drawn = 0, wake = () => {};   // came：下載好的先放，一個檔案慢或停住不會擋到其他的
+  const more = () => { while (load.on && asked < goal.length && asked < given + AHEAD) { const q = goal[asked++], ok = () => { came.push(q); wake(); }; getDetail(q.d.file).then(ok, ok); } };
+  const next = async () => { more(); while (load.on && !came.length && given < goal.length) await new Promise(f => { const old = wake; wake = () => { old(); f(); }; setTimeout(f, 1000); }); return came.shift(); };
+  const worker = async () => { while (load.on && given < goal.length) { const q = await next(); if (!q) continue; given++; more(); const i = pending.indexOf(q); if (i < 0) { load.put++; continue; } pending.splice(i, 1); diag.doing = '載入 ' + q.d.label;
+    const job = loadDetail(q).catch(e => { note(e); pending.push(q); retry(q, e); }).finally(() => { fetched.delete(q.d.file); busy.delete(job); load.put++; showCount(); }); busy.add(job); await job; tell(); await tick();
+    if (load.put - drawn >= (T ? 12 : 1e9)) { drawn = load.put; frame(performance.now()); await tick(); } } };   // 手機：每 12 棟畫一次（看不到），模型先交給顯示晶片，主記憶體才放得掉
+  await Promise.all(Array.from({ length: T ? 1 : 3 }, worker)); if (!load.on) return;
+  await Promise.allSettled(extras); for (let n = 0; load.on && !wallReady() && n < 100; n++) await new Promise(f => setTimeout(f, 100));
+  if (!load.on) return; diag.doing = '第一個畫面'; $('msg').textContent = '畫出校園…'; $('pct').textContent = '99%'; await new Promise(f => setTimeout(f, 60)); shadowDirty = true; shadowAt = -1e9; lod.key = ''; frame(performance.now()); await tick(); diag.beat = 0; uncover(); diag.doing = '看畫面';
 }
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 async function parse64(b64) { const bin = atob(b64), out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); const g = await loader.parseAsync(out.buffer, ''), fresh = LOAD.share ? shareTextures(g, out, touch ? 4 : 16) : texturesOf(g); if (T) await slim(g);
@@ -449,15 +491,15 @@ const movers = []; let moving = false, moversAsked = false; const cloths = [];
 const flagState = () => { still(!moving); for (const m of cloths) m.receiveShadow = !moving; };   // 旗子會動、陰影不會動，飄的時候旗面不接影子才不會有固定的黑塊
 function setMoving(on) {
   moving = on; $('moving').setAttribute('aria-pressed', on); flagState(); for (const q of movers) q.mesh.visible = on;
-  if (on && !moversAsked) { moversAsked = true; for (const [name, make] of MOVERS) make().then(q => { q.name = name; q.mesh.visible = moving; scene.add(q.mesh); movers.push(q); }).catch(e => console.warn(name + '沒有載入', e)); }
+  if (on && !moversAsked) { moversAsked = true; return Promise.all(MOVERS.map(([name, make]) => make().then(q => { q.name = name; q.mesh.visible = moving; scene.add(q.mesh); movers.push(q); }).catch(e => console.warn(name + '沒有載入', e)))); }
 }
 let shadowN = 0, lookOnly = false;
-function draw() { swapDetails(); updateTrees(benching); updateShadow(); greet?.update(camera, walking); if (lake && !lookOnly) { camera.updateMatrixWorld(); lake.reflect(camera, trees ? [...trees.near, ...trees.mid, ...trees.far, ...trees.tiny, ...(greet?.mesh ? [greet.mesh] : []), ...movers.map(q => q.mesh)] : [], details, treesOn, `${LOAD.calmShadow && sun.castShadow ? 0 : details.length}|${shadowN}|${treesOn}|${renderer.toneMappingExposure}`); } if (aoOn) ao.render(scene, camera); else renderer.render(scene, camera); }
+function draw() { swapDetails(); updateTrees(benching); updateShadow(); greet?.update(camera, walking); if (lake && !lookOnly) { camera.updateMatrixWorld(); lake.reflect(camera, trees ? [...trees.near, ...trees.mid, ...trees.far, ...trees.tiny, ...(greet?.mesh ? [greet.mesh] : []), ...movers.map(q => q.mesh)] : [], details, treesOn, `${LOAD.calmShadow && sun.castShadow ? 0 : details.length}|${shadowN}|${treesOn}|${renderer.toneMappingExposure}`, sims); } if (aoOn) ao.render(scene, camera); else renderer.render(scene, camera); }
 
 /* ---------- 個別建築的細緻版 ----------
    details.json 列出每一棟：{ file, replaces: [現有建築的 label 或 osm_id], label, height, floors, walk, clear: [[x, z, 半徑]], far }
    file 是 pack_detail.py 同樣格式的 base64 glb。近處用細緻版，遠處換回現有版；要換一棟只換它的檔案。 */
-const details = [], rails = [], solids = [];
+const sims = new Map(), details = [], rails = [], solids = [];
 // 牆、柱、花圃等擋路的部分做成 0.2 公尺一格的平面圖，走動時只查表，面數多也不會變慢。
 // 平面圖由 tools/bake_grids.mjs 事先算好放在 grids.json：現場算很慢（奕園入口石碑在 iPhone 上卡住 15 秒，3D 畫面就被系統收回）。
 // 換了模型或 bbox、base、block 而忘了重算時，gridKey 會對不上，改在現場分段算
@@ -508,14 +550,14 @@ function register(d) {
 // 載入順序：成功湖和大禮堂最先，再來是目前畫面上看起來大的。下載可以同時好幾個，解開和放進場景一次只做少數幾個，每個都不長，不會卡住畫面。
 // 電腦一打開就全部載入；手機只載入走近的（省記憶體），一次一個、先下載好下一個
 const FIRST = d => d.file === 'lm_hall.json' || d.bbox[0] < 690 && d.bbox[3] > 425 && d.bbox[2] < 230 && d.bbox[5] > -10;
-const fetched = new Map(), busy = new Set(), GET = T ? 2 : 6, PUT = T ? 1 : 3, ff = new THREE.Frustum(), fm = new THREE.Matrix4(), fs = new THREE.Vector3();
+const fetched = new Map(), lone = q => q.d.always || LOAD.far && !sims.has(q.d.file), busy = new Set(), GET = T ? 2 : 6, PUT = T ? 1 : 3, ff = new THREE.Frustum(), fm = new THREE.Matrix4(), fs = new THREE.Vector3();
 const getDetail = f => { if (!fetched.has(f)) { const t = download(f).then(b => b.text()); t.catch(() => fetched.delete(f)); fetched.set(f, t); } return fetched.get(f); };
 function queue(all) {
   const p = fly ? fly.q : camera.position, out = [], near = T ? Math.max(2, T.load) : 1e9; ff.setFromProjectionMatrix(fm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
   const mine = T && !all ? details.filter(own) : null, full = mine && mine.length >= T.n ? Math.max(0, ...mine.map(q => q.box.distanceToPoint(p))) - 30 : 1e9;   // 手機：同時只留最近的幾棟
   for (const q of pending) {
-    if (T && !T.n && !q.d.always) continue; const e = q.box.distanceToPoint(p); if (!all && !q.d.always && (e >= near || e > full && !LOAD.one)) continue;   // always：球場、裝置藝術，遠處也要看得到
-    if (!LOAD.hallFirst) { out.push([-(q.d.always ? Math.min(e, near - 1) : e), q]); continue; }
+    if (T && !T.n && !lone(q)) continue; const e = q.box.distanceToPoint(p); if (!all && !lone(q) && (e >= near || e > full && !LOAD.one)) continue;   // always：球場、裝置藝術，遠處也要看得到
+    if (!LOAD.hallFirst) { out.push([-(lone(q) ? Math.min(e, near - 1) : e), q]); continue; }
     out.push([(q.d.file === 'lm_hall.json' ? 2e6 : FIRST(q.d) ? 1e6 : 0) + q.box.getSize(fs).length() / Math.max(20, e) * (ff.intersectsBox(q.box) ? 1 : .15), q]);
   }
   out.sort((a, b) => b[0] - a[0]); if (LOAD.one && !all && out.length && !out[0][1].d.always && -out[0][0] > full) return [];   // 最近的一棟也比手上的都遠：先不載入
@@ -563,18 +605,22 @@ async function loadDetail({ d, b, old, box, built }) { // built：手機釋放�
   if (d.stairs && !built && NEEDWALK) stairs.push(...d.stairs);
   if (d.solid && !built && NEEDWALK) { const key = gridKey(d, text), q = window.BAKE ? null : (await bakedGrids())[d.file]; if (q?.[0] === key) solids.push(unpackGrid(q[1], box)); else { if (!window.BAKE) console.warn('走路格子要重算：' + d.file); const g = await solidGrid(all, box, d.base, d.block, window.BAKE ? 1e9 : 300); solids.push(g); window.BAKE?.push([d.file, key, g]); } }
   const small = d.small ? group.children.filter(m => new RegExp(d.small[0]).test(m.material.name)) : null;   // small：[材質名稱, 距離]，腳踏車這類小東西只有近處才畫，遠處看不出來
-  const sim = LOAD.far && !NEEDWALK ? await farMesh(d.file, () => download('far.json'), touch ? 4 : 16).catch(e => (note(e), null)) : null, high = [];
-  if (sim) { sim.userData.b = b; scene.add(sim); picks.push(sim); for (const m of group.children) if (new THREE.Box3().setFromObject(m).max.y > box.min.y + 3) high.push(m); }   // 前庭、台階這些貼著地面的，遠看照舊
-  group.visible = false; scene.add(group); details.push({ d, b, group, old, box, small, lod: sim, high, far: (d.far || 700) * (touch ? .45 : 1), always: !old.length }); lod.key = ''; swapDetails();   // 看得到的才會在 swapDetails 裡重算陰影
+  const sim = sims.get(d.file) || null, rec = { d, b, group, old, box, small, sim, far: (d.far || 700) * (touch ? .45 : 1), always: !old.length };
+  group.visible = false; scene.add(group); details.push(rec); if (sim) sim.full = rec; lod.key = ''; swapDetails();   // 看得到的才會在 swapDetails 裡重算陰影
+}
+// 有貼圖版的建築：一開始就放好貼圖版，原本的方塊不再出現
+async function placeFars(names) {
+  for (const q of pending) { if (!names.has(q.d.file) || sims.has(q.d.file)) continue; const mesh = await farMesh(q.d.file, () => download('far.json'), touch ? 4 : 16, tier > 0 ? .5 : 1, LOAD.free).catch(e => (note(e), null)); if (!mesh) continue;
+    mesh.traverse(m => { m.userData.b = q.b; picks.push(m); }); mesh.visible = true; scene.add(mesh); q.old.forEach(b => showBase(b, false)); sims.set(q.d.file, { mesh, box: q.box, full: null }); if (sims.size % 10 === 0) { tell(); await tick(); } }
 }
 // 手機：離開夠遠的照片版整棟釋放，省記憶體；走回來會再載入。擋路和地板的資料很小，留著
 const KEEP = T ? T.keep : 1e9;
-const own = q => q.d.solid && !q.d.ground && !q.d.always;
+const own = q => q.d.solid && !q.d.ground && !lone(q);
 function release() {
   const mine = details.filter(own).map(q => [q.box.distanceToPoint(camera.position), q]).sort((a, b) => a[0] - b[0]), over = new Set(mine.slice(T.n).map(a => a[1]));
   for (let i = details.length; i--;) {
     const q = details[i]; if (!own(q) || !over.has(q) && q.box.distanceToPoint(camera.position) < KEEP) continue;
-    if (q.group.visible) { q.group.visible = false; q.old.forEach(b => showBase(b, true)); }
+    if (q.sim) { q.sim.full = null; q.sim.mesh.visible = true; } else if (q.group.visible) q.old.forEach(b => showBase(b, true)); q.group.visible = false;
     q.group.traverse(m => { if (!m.isMesh) return; const k = picks.indexOf(m); if (k >= 0) picks.splice(k, 1); m.geometry.dispose(); if (m.material === groundMat) return; /* 地面的材質是共用的，放掉會讓整片地面變黑 */ for (const t of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap']) dropTexture(m.material[t]); if (!m.material.userData.shared) m.material.dispose(); });
     if (!q.old.length) q.b.meshes = []; scene.remove(q.group); details.splice(i, 1); pending.push({ d: q.d, b: q.b, old: q.old, box: q.box, tries: 0, built: true }); shadowDirty = true;
   }
@@ -584,7 +630,7 @@ function swapDetails() {
   // 一棟只畫一層：完整模型載入後，原本的方塊就不再出現（方塊的窗戶是通用圖案，和模型對不上）。visible 一定要是 true 或 false：three.js 把 undefined 當成看得見，以前超過距離時兩層疊在一起畫，窗戶整片閃
   for (const q of details) {
     const d = q.box.distanceToPoint(camera.position);
-    if (q.lod) { const f = d > FAR.at * (q.lod.visible ? .9 : 1); if (f !== q.lod.visible || !q.group.visible) { q.lod.visible = f; for (const m of q.high) m.visible = !f; if (!q.group.visible) { q.group.visible = true; q.old.forEach(b => showBase(b, false)); } shadowSoon(); } continue; }
+    if (q.sim) { const near = d < FAR.at * (q.group.visible ? 1.1 : 1); if (near !== q.group.visible) { q.group.visible = near; q.sim.mesh.visible = !near; shadowSoon(); } continue; }   // 兩種剛好只出現一種；完整模型還沒到以前一直是貼圖版
     const on = !!(q.old.length && !q.d.far || d < q.far * (q.group.visible ? 1.1 : 1) || q.always && d < 3000 || q.d.always); if (on === q.group.visible) continue; q.group.visible = on; q.old.forEach(b => showBase(b, !on)); shadowSoon();
   }
 }
@@ -779,12 +825,12 @@ function step(now) {
   }
   const near = walking ? .2 : THREE.MathUtils.clamp(camera.position.distanceTo(controls.target) * .02, .15, 20); if (Math.abs(near - camera.near) > near * .1) { camera.near = near; camera.updateProjectionMatrix(); }
   for (const m of waterMats) m.normalMap.offset.set(now * .000012, now * .000019); lake?.tick(now); if (moving) { lawnTick(now); for (const q of movers) q.update(now * .001, camera); }
-  sky.position.copy(camera.position); fitShadow(); if (!T || now - pumped > T.gap && !busy.size) { pumped = now; if (touch) release(); pump(); } draw(); showNames();
+  sky.position.copy(camera.position); fitShadow(); if (!T || now - pumped > T.gap && !busy.size) { pumped = now; if (touch) release(); if (!load.on) pump(); } draw(); showNames();
   if (++frames && now - mark > 1000) { { const f = frames * 1000 / (now - mark); $('fps').textContent = Math.round(f); if (now - mark < 1600 && now > 4000 && trees) { adapt(f); lake?.adapt(f); } $('fine').textContent = trees ? trees.near.reduce((a, m) => a + m.count, 0).toLocaleString() + ' 棵' : ''; } frames = 0; mark = now; $('tris').textContent = renderer.info.render.triangles.toLocaleString(); $('calls').textContent = renderer.info.render.calls; $('res').textContent = `${cv.width}×${cv.height}`; }
 }
 /* ---------- 3D 畫面被系統收回 ---------- */
 const cv0 = renderer.domElement;
-function overlay(text, button) { $('load').hidden = !text; $('msg').textContent = text || ''; $('again').hidden = !button; }
+function overlay(text, button) { if (!text && load.on) { $('again').hidden = true; return tell(); } $('load').hidden = !text; $('msg').textContent = text || ''; $('again').hidden = !button; }
 const view = () => ({ p: camera.position.toArray(), t: controls.target.toArray(), q: camera.quaternion.toArray(), walk: walking, hour: +$('hour').value });
 const live = () => ({ s: Math.round((performance.now() - t0) / 1000), n: details.length, doing: diag.doing, mb: diag.mb || 0, tris: Math.round(renderer.info.render.triangles / 1e4), tier, hidden: document.hidden });
 const save = end => { if (touch) { st.at = Date.now(); st.end = !!end; st.live = window.campus || end === undefined ? live() : st.live; store.set(st); } };
@@ -817,40 +863,42 @@ function gpuMB() {
 const lossText = q => `開啟後 ${q.s} 秒、${q.n} 棟、${q.doing}、約 ${q.mb} MB、${q.tris} 萬面${q.hidden ? '、在背景' : ''}`;
 function showDiag() {
   diag.mb = gpuMB(); const a = st.log[0], z = st.log.at(-1); $('diag').textContent = `${VER}${OFF.length ? '・關掉 ' + OFF.join('、') : ''}・等級 ${tier}${pinned != null ? '（指定）' : ''}・${$('gpu').textContent}\n約 ${diag.mb} MB・${details.length} 棟・${Math.round(renderer.info.render.triangles / 1e4)} 萬面`
-    + (a ? `\n中斷 ${st.log.length} 次。第一次（等級 ${a.tier}，${a.why}）：${lossText(a)}${z !== a ? `\n最近（等級 ${z.tier}）：${lossText(z)}` : ''}` : '\n中斷 0 次') + `\n最長停頓 ${((diag.gap || 0) / 1000).toFixed(1)} 秒（${diag.gapAt || '—'}）` + (diag.err ? `\n錯誤：${diag.err}` : '');
+    + (a ? `\n中斷 ${st.log.length} 次。第一次（等級 ${a.tier}，${a.why}）：${lossText(a)}${z !== a ? `\n最近（等級 ${z.tier}）：${lossText(z)}` : ''}` : '\n中斷 0 次') + (load.s ? `\n開啟 ${load.s.toFixed(1)} 秒` : '') + `\n最長停頓 ${((diag.gap || 0) / 1000).toFixed(1)} 秒（${diag.gapAt || '—'}）` + (diag.err ? `\n錯誤：${diag.err}` : '');
   if (!document.hidden) save(false);
 }
 if (touch) {
   $('diag').hidden = false; $('tierBox').hidden = false; $('tier').value = pinned != null ? pinned : 'auto';
   $('tier').onchange = e => { st.pick = e.target.value === 'auto' ? null : +e.target.value; st.auto = 0; st.log = []; try { history.replaceState(null, '', location.pathname); } catch { /* 內嵌時不能改網址 */ } reload(); };
   addEventListener('pagehide', () => save(true)); document.addEventListener('visibilitychange', () => window.campus && save(document.hidden)); let stall = 0;
-  setInterval(() => { if (!window.campus) return save(false); if (renderer.getContext().isContextLost()) return; showDiag(); stall = !diag.off && !document.hidden && !benching && performance.now() - diag.beat > 4000 ? stall + 1 : 0; if (stall > 1) { stall = 0; note('畫面停住超過 4 秒'); renderer.setAnimationLoop(null); renderer.setAnimationLoop(frame); } }, 2000);
+  setInterval(() => { if (!window.campus) return save(false); if (renderer.getContext().isContextLost()) return; showDiag(); stall = !diag.off && !load.on && !document.hidden && !benching && performance.now() - diag.beat > 4000 ? stall + 1 : 0; if (stall > 1) { stall = 0; note('畫面停住超過 4 秒'); renderer.setAnimationLoop(null); renderer.setAnimationLoop(frame); } }, 2000);
 }
 try {
   resize(); hint();
   const getGround = () => groundImage(tier > 0 ? 'ground_phone.webp' : 'ground_fast.webp'), getList = () => download('details.json').then(b => b.text()).then(JSON.parse);
-  const treeFile = f => OWN.has(f) ? 'lawn/' + f + '?v=65d' : f + (Q ? '?v=' + Q : ''); let fast, list, newTrees; if (LOAD.early) { newTrees = loadNewTrees(treeFile); newTrees.catch(() => {}); fast = getGround(); list = getList(); fast.catch(() => {}); list.catch(() => {}); }
+  if (load.on) download('sizes.json').then(b => b.text()).then(t => { load.sizes = JSON.parse(t); measure(); tell(); }).catch(() => {});
+  const treeFile = f => OWN.has(f) ? 'lawn/' + f + '?v=65e' : f + (Q ? '?v=' + Q : ''); let fast, list, newTrees; if (LOAD.early || LOAD.cover) { newTrees = loadNewTrees(treeFile); newTrees.catch(() => {}); fast = getGround(); list = getList(); fast.catch(() => {}); list.catch(() => {}); }
   const [model, inst, , tints] = await Promise.all([download(MODEL).then(b => b.text()).then(JSON.parse), download('instances.json').then(b => b.text()).then(JSON.parse), download('fields.json').then(b => b.text()).then(readFields), LOAD.tint ? download('colors.json').then(b => b.text()).then(JSON.parse).catch(() => ({})) : {}]); COLORS = tints; fast ??= getGround();
-  if (LOAD.hallFirst) list.then(L => L.filter(FIRST).sort((a, b) => (a.file !== 'lm_hall.json') - (b.file !== 'lm_hall.json')).forEach(d => getDetail(d.file))).catch(() => {});   // 電腦：整理場景時先下載湖邊和大禮堂
-  tDown = performance.now() - t0; $('msg').textContent = '整理場景…';
+  if (LOAD.hallFirst && !LOAD.cover) list.then(L => L.filter(FIRST).sort((a, b) => (a.file !== 'lm_hall.json') - (b.file !== 'lm_hall.json')).forEach(d => getDetail(d.file))).catch(() => {});   // 電腦：整理場景時先下載湖邊和大禮堂
+  tDown = performance.now() - t0; await step1(); if (!load.on) $('msg').textContent = '整理場景…';
   diag.doing = '整理場景'; const parts = {};
   if (T) for (const q of model) { diag.doing = '整理 ' + q[0]; parts[q[0]] = await parse64(q[1]); q[1] = ''; }   // 手機一次只解開一個，字串用完就放掉
   else Object.assign(parts, Object.fromEntries(await Promise.all(model.map(async ([n, b]) => [n, await parse64(b)]))));
-  const cut = await loadCut(treeFile).catch(e => (note(e), null)); if (cut) inst.lamps = inst.lamps.filter(l => !cut.at(l[0], l[2])); buildScene([parts.buildings.scene, parts.terrain.scene, parts.surfaces.scene], cut); NT = await (newTrees || loadNewTrees(treeFile)).catch(e => (note(e), null)); await thinOutside(inst, groundMat, treeFile, cut).catch(note); buildTrees(inst, parts); groundMat.map = await fast;
-  if (lakeGeo) { const t0 = performance.now(); lake = makeLake({ renderer, scene, geo: lakeGeo, ripple: rippleMap(), ground, touch, sky }); lake.plantLater(trees, batch); lake.info.ms = Math.round(performance.now() - t0); setRefl(lake.on); }
+  await step1(); const cut = await loadCut(treeFile).catch(e => (note(e), null)); if (cut) inst.lamps = inst.lamps.filter(l => !cut.at(l[0], l[2])); buildScene([parts.buildings.scene, parts.terrain.scene, parts.surfaces.scene], cut); NT = await (newTrees || loadNewTrees(treeFile)).catch(e => (note(e), null)); await thinOutside(inst, groundMat, treeFile, cut).catch(note); buildTrees(inst, parts); groundMat.map = await fast;
+  await step1(); if (lakeGeo) { const t0 = performance.now(); lake = makeLake({ renderer, scene, geo: lakeGeo, ripple: rippleMap(), ground, touch, sky }); lake.plantLater(trees, batch); lake.info.ms = Math.round(performance.now() - t0); setRefl(lake.on); }
   { const o = opening(); controls.target.copy(o.t); camera.position.copy(o.p); } controls.update(); const back = touch && st.cam && Date.now() - st.camAt < 12e4 ? st.cam : null; st.cam = null;
   if (back) { $('hour').value = back.hour; if (back.walk) { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(...back.q)); setWalk(true, [back.p[0], back.p[2], back.p[0] + f.x * 10, back.p[2] + f.z * 10]); } else { camera.position.set(...back.p); controls.target.set(...back.t); controls.update(); } }
-  setHour(+$('hour').value);
+  await step1(); setHour(+$('hour').value);
   for (const b of buildings.filter(b => b.named).sort((a, c) => a.ex.label.localeCompare(c.ex.label, 'zh-Hant'))) addName(b.ex.label);
   if (GREET) await download('greet.webp').then(greetImage).then(t => { const box = () => { const a = $('panel').querySelector('summary').getBoundingClientRect(), b = $('perf').querySelector('summary').getBoundingClientRect(), w = innerWidth, narrow = w < 760; return narrow ? { left: 10, right: w - 10, top: a.bottom + 28 } : { left: Math.max(a.right, 306) + 24, right: (b.top < 200 && b.left > w / 2 ? b.left : w) - 24, top: 14 }; };
     greet = makeGreet(scene, opening, t, $('greet'), box); greet.place(camera.fov, innerWidth, innerHeight); }).catch(e => console.warn('新年字樣沒有載入', e));   // 新年
-  diag.doing = '第一個畫面'; frame(performance.now());
-  $('time').textContent = `${((performance.now() - t0) / 1000).toFixed(1)} 秒，${(bytes / 1e6).toFixed(1)} MB`; $('load').hidden = true;
-  renderer.setAnimationLoop(frame); diag.doing = '牆面貼圖和周圍道路'; if (T && !T.wall) setWallDetail(false); else startWallDetail(); // 牆面貼圖等第一個畫面出來才下載
+  await step1(); if (!load.on) { diag.doing = '第一個畫面'; frame(performance.now()); }
+  $('time').textContent = `${((performance.now() - t0) / 1000).toFixed(1)} 秒，${(bytes / 1e6).toFixed(1)} MB`; if (!load.on) { $('load').hidden = true; renderer.setAnimationLoop(frame); }
+  diag.doing = '牆面貼圖和周圍道路'; if (T && !T.wall) setWallDetail(false); else startWallDetail(); // 牆面貼圖等第一個畫面出來才下載
   download('intros.json').then(b => b.text()).then(t => { intros = JSON.parse(t); if (chosen) select(chosen); }).catch(e => console.warn('建築介紹沒有載入', e));
-  setMoving(LOAD.moving); loadBenches().catch(e => console.warn('長椅沒有載入', e));
+  const birds = setMoving(LOAD.moving), seats = loadBenches().catch(e => console.warn('長椅沒有載入', e));
   const around = loadAround().catch(e => console.warn('周圍道路沒有載入', e));
-  list ??= getList(); list.then(L => { L.forEach(register); showCount(); });
-  if (touch) { $('sharp').textContent = '手機版'; showCount(); } else (async () => { await list; while (pending.length) await new Promise(f => setTimeout(f, 200)); return groundImage('ground_cover.webp'); })().then(t => { const old = groundMat.map; groundMat.map = t; old.dispose(); $('sharp').textContent = `${(bytes / 1e6).toFixed(0)} MB`; }).catch(e => { console.warn(e); $('sharp').textContent = '快速版'; }).finally(showCount);
-  window.campus = { lake, get birds() { return movers.find(q => q.name === '鴿子'); }, movers, setMoving, setRefl, greet, ao, setAO, setGrade, bench, diag, gpuMB, st, tier, release, around, showNames, roadNames, scene, floors, solids, free, pump, pending, loadAll: async () => { while (pending.length || busy.size) await (pump(true) || new Promise(f => setTimeout(f, 50))); }, stairs, draw, floorAt, stepWalk, key, eye, details, adapt, LEVELS, fitShadow, get trees() { return trees; }, setHour, setLevel: v => level = v, stats: () => ({ ...renderer.info.render }), bench, setTrees, setWalk, focus, buildings, camera, controls, goTo, at, ground, renderer, times: () => ({ download: tDown, bytes }) };
+  list ??= getList(); const listed = list.then(L => { L.forEach(register); showCount(); });
+  let sharp; if (touch) { $('sharp').textContent = '手機版'; showCount(); } else sharp = (async () => { await list; while (!LOAD.cover && pending.length) await new Promise(f => setTimeout(f, 200)); return groundImage('ground_cover.webp'); })().then(t => { const old = groundMat.map; groundMat.map = t; old.dispose(); $('sharp').textContent = `${(bytes / 1e6).toFixed(0)} MB`; }).catch(e => { console.warn(e); $('sharp').textContent = '快速版'; }).finally(showCount);
+  window.campus = { FAR, sims, lake, groundMat, get birds() { return movers.find(q => q.name === '鴿子'); }, movers, setMoving, setRefl, greet, ao, setAO, setGrade, bench, diag, gpuMB, st, tier, release, around, showNames, roadNames, scene, floors, solids, free, pump, pending, loadAll: async () => { while (pending.length || busy.size) await (pump(true) || new Promise(f => setTimeout(f, 50))); }, stairs, draw, floorAt, stepWalk, key, eye, details, adapt, LEVELS, fitShadow, get trees() { return trees; }, setHour, setLevel: v => level = v, stats: () => ({ ...renderer.info.render }), bench, setTrees, setWalk, focus, buildings, camera, controls, goTo, at, ground, renderer, times: () => ({ download: tDown, bytes, all: load.s }), load };
+  if (load.on) { await listed; await placeAll([around, seats, birds, sharp]); }
 } catch (e) { fail(e); }

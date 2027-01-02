@@ -39,7 +39,7 @@ select{width:100%;height:40px;border:1px solid var(--line);border-radius:8px;bac
 #stick{position:fixed;left:22px;bottom:48px;width:116px;height:116px;border-radius:50%;background:#ffffff73;border:2px solid #fff;touch-action:none}
 #stick i{position:absolute;left:33px;top:33px;width:46px;height:46px;border-radius:50%;background:var(--plum);pointer-events:none}
 #load{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#cfe0ee;padding:20px}
-#load p{margin:8px 0 0}
+#load p{margin:8px 0 0;font-variant-numeric:tabular-nums}#load #pct{font-size:34px;line-height:1.1;font-weight:700;margin-top:14px}#bar{width:min(300px,78vw);height:10px;margin:10px auto 0;appearance:none;-webkit-appearance:none;border:0;border-radius:5px;overflow:hidden;background:#fff}#bar::-webkit-progress-bar{background:#fff}#bar::-webkit-progress-value{background:var(--plum)}#bar::-moz-progress-bar{background:var(--plum)}
 [hidden]{display:none!important}
 @media(max-width:760px){#noteB{height:40px;padding:0 14px}#panel{width:min(292px,calc(100% - 28px));max-height:62%}#credit{font-size:11px;line-height:1.35;left:8px;right:auto}#diag{margin:6px 0 0;font-size:11px;line-height:1.4;white-space:pre-line;overflow-wrap:anywhere;color:var(--soft)}#stick{bottom:58px}#perf{top:auto;right:10px;bottom:48px;width:168px;padding:0 11px 7px}#perf:not([open]){padding:0 11px}#perf b{font-size:22px}#perf .more{display:none}#info{bottom:auto;top:72px}}
 /* 手機（直式、橫式）：標題和「收起」固定在面板最上面，只有下面的內容滑動；面板最高半個畫面。電腦版不套用 */
@@ -65,6 +65,6 @@ select{width:100%;height:40px;border:1px solid var(--line);border-radius:8px;bac
 <section id="info" class="box" aria-live="polite" hidden><h2></h2><p></p><div id="src" hidden></div><button id="noteB" aria-expanded="false" aria-controls="note" hidden>建模說明</button><div id="note" hidden></div><button class="x" aria-label="關閉">×</button></section>
 <div id="stick" hidden aria-label="移動搖桿"><i></i></div>
 <p id="credit">Jimmy Fu 非官方個人試做 祝大家2027新年快樂🎊<br>地圖資料：© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> 貢獻者、國土測繪中心、內政部</p>
-<div id="load"><h1>清大校園 3D 試作版</h1><p id="msg">載入中…</p><p><button id="again" hidden>重新載入</button></p></div>
-<script type="module" src="./lawn/app.js?v=65d"></script>
+<div id="load"><h1>清大校園 3D 試作版</h1><p id="pct"></p><progress id="bar" max="100" value="0" aria-label="載入進度" hidden></progress><p id="msg">載入中…</p><p><button id="again" hidden>重新載入</button> <button id="skip" hidden>先進去看，其餘繼續載入</button></p></div>
+<script type="module" src="./lawn/app.js?v=65e"></script>
 </body></html>
