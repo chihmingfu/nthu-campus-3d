@@ -6,7 +6,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { makeGreet, greetImage, ON as GREET } from '../greet.js?v=62';   // 新年
-import { CLOTH, finer, wave, makeBirds, tick as lawnTick, still } from './lawn.js?v=64a';   // 飄動的國旗、鴿子
+import { CLOTH, finer, wave, makeBirds, tick as lawnTick, still } from './lawn.js?v=64b';   // 飄動的國旗、鴿子
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // 模型都在 campus.json（每行一個 base64 的 glb），由 pack_detail.py 產生。樹和路燈的位置在 instances.json。
@@ -554,6 +554,17 @@ function swapDetails() {
   for (const q of details) { const d = q.box.distanceToPoint(camera.position), on = d < q.far * (q.group.visible ? 1.1 : 1) || q.always && d < 3000 || q.d.always; if (on === q.group.visible) continue; q.group.visible = on; q.old.forEach(b => showBase(b, !on)); shadowSoon(); }
 }
 
+/* ---------- 長椅 ----------
+   benches.json：models 是 base64 的 glb，items 是 [第幾種, x, z, 朝向角度]。固定的東西，不受「動態效果」影響。 */
+async function loadBenches() {
+  const q = JSON.parse(await (await download('lawn/benches.json')).text()), up = V(0, 1, 0), one = V(1, 1, 1); let k = 0;
+  for (const b64 of Object.values(q.models)) {
+    const my = q.items.filter(i => i[0] === k), sc = (await parse64(b64)).scene; k++; sc.updateMatrixWorld(true);
+    sc.traverse(m => { if (!m.isMesh) return; const im = new THREE.InstancedMesh(worldGeometry(m), m.material, my.length); my.forEach(([, x, z, a], i) => im.setMatrixAt(i, new THREE.Matrix4().compose(V(x, ground(x, z), z), new THREE.Quaternion().setFromAxisAngle(up, a * Math.PI / 180), one))); im.castShadow = im.receiveShadow = true; scene.add(im); });
+  }
+  shadowSoon();
+}
+
 /* ---------- 校園周圍的道路、地面和路名 ----------
    around.json：roads、land 是 base64 的 glb，names 是路名位置，由 pack_around.py 產生。第一個畫面出來後才下載。 */
 const roadNames = []; let namesOn = true;
@@ -792,7 +803,7 @@ try {
   diag.doing = '第一個畫面'; frame(performance.now());
   $('time').textContent = `${((performance.now() - t0) / 1000).toFixed(1)} 秒，${(bytes / 1e6).toFixed(1)} MB`; $('load').hidden = true;
   renderer.setAnimationLoop(frame); diag.doing = '牆面貼圖和周圍道路'; if (T && !T.wall) setWallDetail(false); else startWallDetail(); // 牆面貼圖等第一個畫面出來才下載
-  setMoving(LOAD.moving);
+  setMoving(LOAD.moving); loadBenches().catch(e => console.warn('長椅沒有載入', e));
   const around = loadAround().catch(e => console.warn('周圍道路沒有載入', e));
   list ??= getList(); list.then(L => { L.forEach(register); showCount(); });
   if (touch) { $('sharp').textContent = '手機版'; showCount(); } else (async () => { await list; while (pending.length) await new Promise(f => setTimeout(f, 200)); return groundImage('ground_cover.webp'); })().then(t => { const old = groundMat.map; groundMat.map = t; old.dispose(); $('sharp').textContent = `${(bytes / 1e6).toFixed(0)} MB`; }).catch(e => { console.warn(e); $('sharp').textContent = '快速版'; }).finally(showCount);
