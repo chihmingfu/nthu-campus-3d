@@ -55,7 +55,7 @@ select{width:100%;height:40px;border:1px solid var(--line);border-radius:8px;bac
   <label for="find">找建築</label><input type="search" id="find" list="names" placeholder="例如：總圖書館" autocomplete="off"><datalist id="names"></datalist>
   <span class="cap">跳到</span><div id="places"></div>
   <label for="hour">太陽時間 <span id="hourOut"></span></label><input type="range" id="hour" min="6.5" max="17.5" step="0.25" value="15">
-  <div class="row" style="margin-top:12px"><button id="trees" aria-pressed="true">顯示樹</button><button id="walls" aria-pressed="true">牆面質地</button><button id="names2" aria-pressed="true">路名</button><button id="ao" aria-pressed="true">角落陰影</button><button id="grade" aria-pressed="true">照片色調</button><button id="refl" aria-pressed="false">湖面倒影</button><button id="moving" aria-pressed="false">動態效果</button><button id="greet" aria-pressed="true" hidden>新年字樣</button></div>
+  <div class="row" style="margin-top:12px"><button id="fresh" aria-pressed="true">新的樹</button><button id="trees" aria-pressed="true">顯示樹</button><button id="walls" aria-pressed="true">牆面質地</button><button id="names2" aria-pressed="true">路名</button><button id="ao" aria-pressed="true">角落陰影</button><button id="grade" aria-pressed="true">照片色調</button><button id="refl" aria-pressed="false">湖面倒影</button><button id="moving" aria-pressed="false">動態效果</button><button id="greet" aria-pressed="true" hidden>新年字樣</button></div>
   <label for="level">樹的細緻程度</label><select id="level"><option value="auto">自動（守住流暢度）</option><option value="high">高（2,000 棵細緻）</option><option value="full">全部細緻（很吃顯示晶片）</option></select>
   <div id="tierBox" hidden><label for="tier">手機省記憶體等級</label><select id="tier"><option value="auto">自動（從 0 開始）</option><option value="0">0 細緻（一般用這個）</option><option value="1">1 省一點</option><option value="2">2 更省</option><option value="3">3 最省（只有簡單建築，沒有陰影）</option></select></div>
 </details>
@@ -66,5 +66,5 @@ select{width:100%;height:40px;border:1px solid var(--line);border-radius:8px;bac
 <div id="stick" hidden aria-label="移動搖桿"><i></i></div>
 <p id="credit">Jimmy Fu 非官方個人試做 祝大家2027新年快樂🎊<br>地圖資料：© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> 貢獻者、國土測繪中心、內政部</p>
 <div id="load"><h1>清大校園 3D 試作版</h1><p id="msg">載入中…</p><p><button id="again" hidden>重新載入</button></p></div>
-<script type="module" src="./lawn/app.js?v=64c"></script>
+<script type="module" src="./lawn/app.js?v=64d"></script>
 </body></html>
