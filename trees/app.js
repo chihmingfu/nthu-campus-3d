@@ -1,8 +1,8 @@
 import { wallDetail, setWallDetail, startWallDetail, wallDetailBytes, setWallSize } from '../wall_detail.js';
 import * as THREE from 'three';
 import { makeAO, leafA } from '../ao.js';
-import { makeLake, splitLake, wetGround } from './lake.js?v=7869af';   // 成功湖的水面
-import { loadNewTrees, inArea, ISLAND } from './trees.js?v=7869af';   // 較自然的樹
+import { makeLake, splitLake, wetGround } from './lake.js?v=894587';   // 成功湖的水面
+import { loadNewTrees, thinOutside, inArea, ISLAND } from './trees.js?v=894587';   // 較自然的樹
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -778,7 +778,7 @@ try {
   diag.doing = '整理場景'; const parts = {};
   if (T) for (const q of model) { diag.doing = '整理 ' + q[0]; parts[q[0]] = await parse64(q[1]); q[1] = ''; }   // 手機一次只解開一個，字串用完就放掉
   else Object.assign(parts, Object.fromEntries(await Promise.all(model.map(async ([n, b]) => [n, await parse64(b)]))));
-  buildScene([parts.buildings.scene, parts.terrain.scene, parts.surfaces.scene]); NT = await loadNewTrees('trees/', '?v=7869af').catch(e => (note(e), null)); buildTrees(inst, parts); if (!NT) $('fresh').disabled = true; groundMat.map = await fast;
+  buildScene([parts.buildings.scene, parts.terrain.scene, parts.surfaces.scene]); NT = await loadNewTrees('trees/', '?v=894587').catch(e => (note(e), null)); await thinOutside('trees/', '?v=894587', inst, groundMat).catch(note); buildTrees(inst, parts); if (!NT) $('fresh').disabled = true; groundMat.map = await fast;
   if (lakeGeo) { const t0 = performance.now(); lake = makeLake({ renderer, scene, geo: lakeGeo, ripple: rippleMap(), ground, touch, sky }); lake.plantLater(trees, batch); lake.info.ms = Math.round(performance.now() - t0); setRefl(lake.on); }
   { const o = opening(); controls.target.copy(o.t); camera.position.copy(o.p); } controls.update(); const back = touch && st.cam && Date.now() - st.camAt < 12e4 ? st.cam : null; st.cam = null;
   if (back) { $('hour').value = back.hour; if (back.walk) { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(...back.q)); setWalk(true, [back.p[0], back.p[2], back.p[0] + f.x * 10, back.p[2] + f.z * 10]); } else { camera.position.set(...back.p); controls.target.set(...back.t); controls.update(); } }
